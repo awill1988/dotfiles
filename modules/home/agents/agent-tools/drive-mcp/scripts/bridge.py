@@ -6,6 +6,9 @@ modes (selected by argv[1]):
   login     run oauth installed-app flow, save tokens for an account
   client    register an oauth client json for an <email> or @<domain>
   clients   list registered oauth clients and their gcp project ids
+  bind      bind a developer profile (e.g. personal, work) to a cached account at runtime
+  unbind    remove a runtime profile binding
+  bindings  list runtime profile -> account bindings
   use       set the active account
   list      list cached accounts
   current   print the active account
@@ -15,16 +18,21 @@ state lives under $DRIVE_MCP_DIR (default ~/.config/drive-mcp):
   clients/@<domain>.json  per-domain oauth client (0600, second precedence)
   client.json             legacy fallback oauth client
   tokens/<email>.json     refresh + access tokens per account (0600)
+  profiles/<profile>      0600 runtime profile -> email binding (outside git & /nix/store)
   active                  text file: email of active account
 """
 
 import argparse
+import base64
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -33,6 +41,7 @@ import urllib.request
 import webbrowser
 
 ENDPOINT = os.environ.get("DRIVE_MCP_URL", "https://drivemcp.googleapis.com/mcp/v1")
+DRIVE_V3_BASE = os.environ.get("DRIVE_V3_URL", "https://www.googleapis.com/drive/v3")
 SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/drive.file",
@@ -41,6 +50,7 @@ SCOPES = [
 ]
 HTTP_TIMEOUT = 60
 TOKEN_REFRESH_LEEWAY = 120  # seconds before expiry to refresh
+
 
 def config_dir() -> str:
     return os.environ.get("DRIVE_MCP_DIR") or os.path.expanduser("~/.config/drive-mcp")
@@ -58,6 +68,10 @@ def tokens_dir() -> str:
     return os.path.join(config_dir(), "tokens")
 
 
+def profiles_dir() -> str:
+    return os.path.join(config_dir(), "profiles")
+
+
 def active_file() -> str:
     return os.path.join(config_dir(), "active")
 
@@ -66,6 +80,7 @@ CONFIG_DIR = config_dir()
 CLIENT_FILE = client_file()
 CLIENTS_DIR = clients_dir()
 TOKENS_DIR = tokens_dir()
+PROFILES_DIR = profiles_dir()
 ACTIVE_FILE = active_file()
 
 _locks_guard = threading.Lock()
@@ -73,11 +88,16 @@ _account_locks: dict[str, threading.Lock] = {}
 
 _sessions_guard = threading.Lock()
 _upstream_sessions: dict[tuple[str, str], str] = {}
+_v3_fallback_accounts: set[str] = set()
 
 
 def log(msg: str) -> None:
     sys.stderr.write(f"drive-mcp: {msg}\n")
     sys.stderr.flush()
+
+
+def safe_name(value: str) -> str:
+    return value.replace("/", "_").replace("..", "_").strip()
 
 
 def account_lock(email: str) -> threading.Lock:
@@ -104,6 +124,18 @@ def clear_upstream_session_by_client_sid(client_sid: str) -> None:
         stale = [k for k in _upstream_sessions if k[1] == client_sid]
         for k in stale:
             _upstream_sessions.pop(k, None)
+
+
+def is_v3_fallback(email: str) -> bool:
+    with _sessions_guard:
+        return email in _v3_fallback_accounts
+
+
+def mark_v3_fallback(email: str) -> None:
+    with _sessions_guard:
+        if email not in _v3_fallback_accounts:
+            _v3_fallback_accounts.add(email)
+            log(f"drivemcp preview unavailable for {email}; enabling drive v3 api fallback")
 
 
 def normalize_client_target(target: str) -> str:
@@ -204,8 +236,43 @@ def load_client(email: str | None = None) -> dict:
 
 
 def token_path(email: str) -> str:
-    safe = email.replace("/", "_").replace("..", "_")
-    return os.path.join(tokens_dir(), f"{safe}.json")
+    return os.path.join(tokens_dir(), f"{safe_name(email)}.json")
+
+
+def profile_binding_path(profile: str) -> str:
+    norm = safe_name(profile)
+    if not norm:
+        raise RuntimeError("profile name cannot be empty")
+    return os.path.join(profiles_dir(), norm)
+
+
+def list_profile_bindings() -> dict[str, str]:
+    pdir = profiles_dir()
+    if not os.path.isdir(pdir):
+        return {}
+    out: dict[str, str] = {}
+    for name in sorted(os.listdir(pdir)):
+        if name.startswith(".") or name.endswith(".tmp"):
+            continue
+        p = os.path.join(pdir, name)
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as fh:
+                val = fh.read().strip()
+                if val:
+                    out[name] = val
+    return out
+
+
+def write_profile_binding(profile: str, email: str) -> str:
+    pdir = profiles_dir()
+    os.makedirs(pdir, mode=0o700, exist_ok=True)
+    dest = profile_binding_path(profile)
+    tmp = dest + f".{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(email.strip() + "\n")
+    os.replace(tmp, dest)
+    return dest
 
 
 def list_accounts() -> list[str]:
@@ -223,6 +290,14 @@ def read_active() -> str | None:
     env = os.environ.get("DRIVE_ACCOUNT")
     if env:
         return env
+    dev_profile = os.environ.get("DEVELOPER_PROFILE")
+    if dev_profile:
+        pfile = profile_binding_path(dev_profile)
+        if os.path.isfile(pfile):
+            with open(pfile, "r", encoding="utf-8") as fh:
+                bound = fh.read().strip()
+                if bound:
+                    return bound
     af = active_file()
     if os.path.isfile(af):
         with open(af, "r", encoding="utf-8") as fh:
@@ -236,13 +311,14 @@ def write_active(email: str) -> None:
     os.makedirs(config_dir(), exist_ok=True)
     af = active_file()
     tmp = af + f".{secrets.token_hex(4)}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(email + "\n")
     os.replace(tmp, af)
 
 
 def save_tokens(email: str, payload: dict) -> None:
-    os.makedirs(tokens_dir(), exist_ok=True)
+    os.makedirs(tokens_dir(), mode=0o700, exist_ok=True)
     payload = dict(payload)
     if "expires_at" not in payload and "expires_in" in payload:
         payload["expires_at"] = time.time() + int(payload["expires_in"]) - TOKEN_REFRESH_LEEWAY
@@ -250,7 +326,7 @@ def save_tokens(email: str, payload: dict) -> None:
     path = token_path(email)
     tmp = path + f".{secrets.token_hex(4)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(payload, fh)
     os.replace(tmp, path)
 
@@ -314,9 +390,9 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def run_oauth_flow(client: dict, hint: str | None) -> dict:
-    port = free_port()
-    redirect_uri = f"http://127.0.0.1:{port}"
+def run_oauth_flow(client: dict, hint: str | None, port: int = 0) -> dict:
+    listen_port = port or free_port()
+    redirect_uri = f"http://127.0.0.1:{listen_port}"
     state = secrets.token_urlsafe(16)
     holder: dict = {}
 
@@ -338,7 +414,7 @@ def run_oauth_flow(client: dict, hint: str | None) -> dict:
         def log_message(self, *_args, **_kwargs):
             return
 
-    server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+    server = http.server.HTTPServer(("127.0.0.1", listen_port), Handler)
     threading.Thread(target=server.handle_request, daemon=True).start()
 
     auth_params = {
@@ -359,7 +435,7 @@ def run_oauth_flow(client: dict, hint: str | None) -> dict:
     webbrowser.open(auth_url)
 
     deadline = time.time() + 300
-    while "code" not in holder and time.time() < deadline:
+    while "code" not in holder and "error" not in holder and time.time() < deadline:
         time.sleep(0.1)
     server.server_close()
 
@@ -435,6 +511,12 @@ def cmd_login(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="drive-account login")
     parser.add_argument("email", nargs="?", help="account email hint")
     parser.add_argument("--client", dest="client_json", help="oauth client json path to register")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="optional fixed loopback callback port (for Web OAuth clients)",
+    )
     opts = parser.parse_args(argv)
     hint = opts.email.strip() if opts.email else None
 
@@ -447,7 +529,10 @@ def cmd_login(argv: list[str]) -> int:
     else:
         client = load_client(hint)
 
-    payload = run_oauth_flow(client, hint)
+    if opts.port:
+        payload = run_oauth_flow(client, hint, port=opts.port)
+    else:
+        payload = run_oauth_flow(client, hint)
     info = fetch_userinfo(payload["access_token"])
     email = info.get("email")
     if not email:
@@ -479,15 +564,64 @@ def cmd_use(argv: list[str]) -> int:
     return 0
 
 
+def cmd_bind(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="drive-account bind")
+    parser.add_argument("profile", help="developer profile name (e.g. personal, work, yourmoodai)")
+    parser.add_argument("email", help="authenticated Google Drive account email")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="allow binding before running `drive-account login` for the email",
+    )
+    opts = parser.parse_args(argv)
+    if not opts.force and opts.email not in list_accounts():
+        log(
+            f"no cached tokens for {opts.email}; run `drive-account login {opts.email}` first (or pass --force)"
+        )
+        return 1
+    dest = write_profile_binding(opts.profile, opts.email)
+    log(f"bound profile '{opts.profile}' -> {opts.email} ({dest})")
+    return 0
+
+
+def cmd_unbind(argv: list[str]) -> int:
+    if not argv:
+        log("usage: drive-account unbind <profile>")
+        return 2
+    dest = profile_binding_path(argv[0])
+    if os.path.isfile(dest):
+        os.unlink(dest)
+        log(f"unbound profile '{argv[0]}'")
+    else:
+        log(f"no binding found for profile '{argv[0]}'")
+    return 0
+
+
+def cmd_bindings(_argv: list[str]) -> int:
+    bindings = list_profile_bindings()
+    if not bindings:
+        log("no runtime profile bindings (use `drive-account bind <profile> <email>`)")
+        return 0
+    for profile, email in bindings.items():
+        sys.stdout.write(f"{profile} -> {email}\n")
+    return 0
+
+
 def cmd_list(_argv: list[str]) -> int:
     active = read_active()
     accounts = list_accounts()
+    bindings = list_profile_bindings()
+    by_email: dict[str, list[str]] = {}
+    for prof, email in bindings.items():
+        by_email.setdefault(email, []).append(prof)
+
     if not accounts:
         log("no accounts (run `drive-account login` to add one)")
         return 0
     for email in accounts:
         marker = "*" if email == active else " "
-        sys.stdout.write(f"{marker} {email}\n")
+        bound_tags = f"  [profiles: {', '.join(by_email[email])}]" if email in by_email else ""
+        sys.stdout.write(f"{marker} {email}{bound_tags}\n")
     return 0
 
 
@@ -513,12 +647,341 @@ def parse_sse(payload: bytes) -> dict | None:
     return last_json
 
 
+# ---------------------------------------------------------------------------
+# Google Drive v3 REST API fallback (for accounts not in drivemcp preview)
+# ---------------------------------------------------------------------------
+
+GOOGLE_EXPORT_DEFAULTS = {
+    "application/vnd.google-apps.document": "text/plain",
+    "application/vnd.google-apps.spreadsheet": "text/csv",
+    "application/vnd.google-apps.presentation": "text/plain",
+}
+
+
+def drive_v3_base() -> str:
+    return os.environ.get("DRIVE_V3_URL", DRIVE_V3_BASE)
+
+
+def endpoint_url() -> str:
+    return os.environ.get("DRIVE_MCP_URL", ENDPOINT)
+
+
+def translate_query_to_v3(query: str) -> str:
+    """Translate drivemcp query dialect (title, owner = 'x') to Drive v3 query syntax."""
+    if not query or not query.strip():
+        return "trashed = false"
+    parts = re.split(r"('(?:\\'|[^'])*')", query)
+    out: list[str] = []
+    i = 0
+    while i < len(parts):
+        seg = parts[i]
+        if seg.startswith("'") and seg.endswith("'"):
+            out.append(seg)
+            i += 1
+            continue
+        m = re.search(r"\b(?:owner|creator)\s*=\s*$", seg)
+        if m and i + 1 < len(parts) and parts[i + 1].startswith("'"):
+            prefix = re.sub(r"\btitle\b", "name", seg[: m.start()])
+            out.append(f"{prefix}{parts[i + 1]} in owners")
+            i += 2
+            continue
+        m_neq = re.search(r"\b(?:owner|creator)\s*!=\s*$", seg)
+        if m_neq and i + 1 < len(parts) and parts[i + 1].startswith("'"):
+            prefix = re.sub(r"\btitle\b", "name", seg[: m_neq.start()])
+            out.append(f"{prefix}not {parts[i + 1]} in owners")
+            i += 2
+            continue
+        seg = re.sub(r"\btitle\b", "name", seg)
+        out.append(seg)
+        i += 1
+
+    translated = "".join(out).strip()
+    if not re.search(r"\btrashed\b", translated):
+        translated = f"({translated}) and trashed = false"
+    return translated
+
+
+def v3_http(
+    path: str,
+    ctx: dict,
+    params: dict | None = None,
+    raw_bytes: bool = False,
+    retry_on_401: bool = True,
+) -> dict | bytes:
+    url = f"{drive_v3_base().rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {ctx['access_token']}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            data = resp.read()
+            if raw_bytes:
+                return data
+            return json.loads(data) if data else {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and retry_on_401:
+            ctx["access_token"] = current_access_token(
+                ctx["email"], ctx["client"], force_refresh=True
+            )
+            return v3_http(path, ctx, params=params, raw_bytes=raw_bytes, retry_on_401=False)
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"drive v3 http {exc.code}: {detail[:300]}")
+
+
+def extract_pdf_text(pdf_bytes: bytes) -> str | None:
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+        tf.write(pdf_bytes)
+        pdf_path = tf.name
+    try:
+        proc = subprocess.run(
+            ["pdftotext", pdf_path, "-"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout
+        return None
+    except (FileNotFoundError, subprocess.SubprocessError):
+        return None
+    finally:
+        try:
+            os.unlink(pdf_path)
+        except OSError:
+            pass
+
+
+def mcp_tool_result(msg_id: object, payload: object, is_error: bool = False) -> dict:
+    text = payload if isinstance(payload, str) else json.dumps(payload, indent=2)
+    return {
+        "jsonrpc": "2.0",
+        "id": msg_id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error,
+        },
+    }
+
+
+def dispatch_v3_fallback(message: dict, ctx: dict) -> dict | None:
+    if not isinstance(message, dict):
+        return None
+    method = message.get("method")
+    msg_id = message.get("id")
+
+    if msg_id is None:
+        return None
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "drive-mcp-v3-fallback", "version": "1.0"},
+            },
+        }
+
+    if method != "tools/call":
+        return error_frame(message, -32601, f"unsupported method in drive v3 fallback: {method}")
+
+    params = message.get("params") or {}
+    tool_name = params.get("name") or ""
+    if tool_name.startswith("drive-"):
+        tool_name = tool_name[len("drive-") :].replace("-", "_")
+    args = params.get("arguments") or {}
+
+    try:
+        if tool_name == "search_files":
+            v3_q = translate_query_to_v3(args.get("query") or "")
+            q_params: dict[str, object] = {
+                "q": v3_q,
+                "pageSize": int(args.get("pageSize") or 25),
+                "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,createdTime,size,webViewLink,owners(displayName,emailAddress),lastModifyingUser(displayName,emailAddress))",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+            }
+            if args.get("pageToken"):
+                q_params["pageToken"] = args["pageToken"]
+            if args.get("orderBy"):
+                q_params["orderBy"] = args["orderBy"]
+            res = v3_http("files", ctx, params=q_params)
+            return mcp_tool_result(msg_id, res)
+
+        if tool_name == "list_recent_files":
+            order_map = {
+                "recency": "recency desc",
+                "lastModified": "modifiedTime desc",
+                "lastModifiedByMe": "modifiedByMeTime desc",
+            }
+            order = order_map.get(args.get("orderBy") or "recency", "recency desc")
+            q_params = {
+                "q": "trashed = false",
+                "orderBy": order,
+                "pageSize": int(args.get("pageSize") or 10),
+                "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,viewedByMeTime,size,webViewLink,owners(displayName,emailAddress))",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+            }
+            if args.get("pageToken"):
+                q_params["pageToken"] = args["pageToken"]
+            res = v3_http("files", ctx, params=q_params)
+            return mcp_tool_result(msg_id, res)
+
+        if tool_name == "get_file_metadata":
+            file_id = args.get("fileId")
+            if not file_id:
+                return mcp_tool_result(msg_id, "fileId is required", is_error=True)
+            res = v3_http(
+                f"files/{urllib.parse.quote(file_id, safe='')}",
+                ctx,
+                params={
+                    "fields": "id,name,mimeType,modifiedTime,createdTime,size,webViewLink,owners(displayName,emailAddress),lastModifyingUser(displayName,emailAddress),shared",
+                    "supportsAllDrives": "true",
+                },
+            )
+            return mcp_tool_result(msg_id, res)
+
+        if tool_name == "get_file_permissions":
+            file_id = args.get("fileId")
+            if not file_id:
+                return mcp_tool_result(msg_id, "fileId is required", is_error=True)
+            res = v3_http(
+                f"files/{urllib.parse.quote(file_id, safe='')}/permissions",
+                ctx,
+                params={
+                    "fields": "permissions(id,type,role,emailAddress,displayName,domain)",
+                    "supportsAllDrives": "true",
+                },
+            )
+            return mcp_tool_result(msg_id, res)
+
+        if tool_name == "read_file_content":
+            file_id = args.get("fileId")
+            if not file_id:
+                return mcp_tool_result(msg_id, "fileId is required", is_error=True)
+            safe_id = urllib.parse.quote(file_id, safe="")
+            meta = v3_http(
+                f"files/{safe_id}",
+                ctx,
+                params={"fields": "id,name,mimeType,size,modifiedTime", "supportsAllDrives": "true"},
+            )
+            assert isinstance(meta, dict)
+            mime = meta.get("mimeType") or ""
+            if mime in GOOGLE_EXPORT_DEFAULTS:
+                raw = v3_http(
+                    f"files/{safe_id}/export",
+                    ctx,
+                    params={"mimeType": GOOGLE_EXPORT_DEFAULTS[mime]},
+                    raw_bytes=True,
+                )
+                assert isinstance(raw, bytes)
+                return mcp_tool_result(
+                    msg_id,
+                    {"fileId": file_id, "name": meta.get("name"), "mimeType": mime, "content": raw.decode("utf-8", errors="replace")},
+                )
+            raw = v3_http(
+                f"files/{safe_id}",
+                ctx,
+                params={"alt": "media", "supportsAllDrives": "true"},
+                raw_bytes=True,
+            )
+            assert isinstance(raw, bytes)
+            if mime == "application/pdf":
+                extracted = extract_pdf_text(raw)
+                if extracted is not None:
+                    return mcp_tool_result(
+                        msg_id,
+                        {"fileId": file_id, "name": meta.get("name"), "mimeType": mime, "content": extracted},
+                    )
+            if mime.startswith("text/") or mime in ("application/json", "application/xml"):
+                return mcp_tool_result(
+                    msg_id,
+                    {"fileId": file_id, "name": meta.get("name"), "mimeType": mime, "content": raw.decode("utf-8", errors="replace")},
+                )
+            return mcp_tool_result(
+                msg_id,
+                {
+                    "fileId": file_id,
+                    "name": meta.get("name"),
+                    "mimeType": mime,
+                    "size": len(raw),
+                    "note": "Binary file; call download_file_content to fetch base64 bytes.",
+                },
+            )
+
+        if tool_name == "download_file_content":
+            file_id = args.get("fileId")
+            if not file_id:
+                return mcp_tool_result(msg_id, "fileId is required", is_error=True)
+            safe_id = urllib.parse.quote(file_id, safe="")
+            meta = v3_http(
+                f"files/{safe_id}",
+                ctx,
+                params={"fields": "id,name,mimeType,size,modifiedTime", "supportsAllDrives": "true"},
+            )
+            assert isinstance(meta, dict)
+            mime = meta.get("mimeType") or ""
+            export_mime = args.get("exportMimeType")
+            if mime.startswith("application/vnd.google-apps."):
+                target_mime = export_mime or GOOGLE_EXPORT_DEFAULTS.get(mime, "application/pdf")
+                raw = v3_http(
+                    f"files/{safe_id}/export",
+                    ctx,
+                    params={"mimeType": target_mime},
+                    raw_bytes=True,
+                )
+                assert isinstance(raw, bytes)
+                return mcp_tool_result(
+                    msg_id,
+                    {
+                        "fileId": file_id,
+                        "name": meta.get("name"),
+                        "mimeType": target_mime,
+                        "sourceMimeType": mime,
+                        "content": base64.b64encode(raw).decode("ascii"),
+                    },
+                )
+            raw = v3_http(
+                f"files/{safe_id}",
+                ctx,
+                params={"alt": "media", "supportsAllDrives": "true"},
+                raw_bytes=True,
+            )
+            assert isinstance(raw, bytes)
+            return mcp_tool_result(
+                msg_id,
+                {
+                    "fileId": file_id,
+                    "name": meta.get("name"),
+                    "mimeType": mime,
+                    "content": base64.b64encode(raw).decode("ascii"),
+                },
+            )
+
+        return mcp_tool_result(
+            msg_id, f"tool '{tool_name}' is not supported in drive v3 fallback mode", is_error=True
+        )
+    except RuntimeError as exc:
+        return mcp_tool_result(msg_id, str(exc), is_error=True)
+
+
 def post(
     message: dict,
     ctx: dict,
     session_key: tuple[str, str] | None = None,
     retry_on_401: bool = True,
 ) -> dict | None:
+    email = ctx["email"]
+    if is_v3_fallback(email):
+        return dispatch_v3_fallback(message, ctx)
+
     is_init = isinstance(message, dict) and message.get("method") == "initialize"
     body = json.dumps(message).encode("utf-8")
     headers = {
@@ -533,7 +996,7 @@ def post(
         if upstream_sid:
             headers["Mcp-Session-Id"] = upstream_sid
 
-    req = urllib.request.Request(ENDPOINT, data=body, headers=headers, method="POST")
+    req = urllib.request.Request(endpoint_url(), data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
             sid = resp.headers.get("Mcp-Session-Id")
@@ -553,11 +1016,15 @@ def post(
         if exc.code == 401 and retry_on_401:
             try:
                 ctx["access_token"] = current_access_token(
-                    ctx["email"], ctx["client"], force_refresh=True
+                    email, ctx["client"], force_refresh=True
                 )
             except RuntimeError as token_exc:
                 return error_frame(message, -32000, str(token_exc))
             return post(message, ctx, session_key=session_key, retry_on_401=False)
+        if exc.code == 403:
+            _ = exc.read()
+            mark_v3_fallback(email)
+            return dispatch_v3_fallback(message, ctx)
         text = exc.read().decode("utf-8", errors="replace")
         return error_frame(message, -32000, f"http {exc.code}: {text[:300]}")
     except urllib.error.URLError as exc:
@@ -683,7 +1150,14 @@ def cmd_serve(argv: list[str]) -> int:
         def do_GET(self):
             path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
             if path == "/health":
-                self._write_json(200, {"status": "ok", "accounts": list_accounts()})
+                self._write_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "accounts": list_accounts(),
+                        "bindings": list_profile_bindings(),
+                    },
+                )
                 return
             if path == "/mcp":
                 self._write_empty(405, {"Allow": "POST, DELETE"})
@@ -785,6 +1259,9 @@ COMMANDS = {
     "login": cmd_login,
     "client": cmd_client,
     "clients": cmd_clients,
+    "bind": cmd_bind,
+    "unbind": cmd_unbind,
+    "bindings": cmd_bindings,
     "use": cmd_use,
     "list": cmd_list,
     "current": cmd_current,

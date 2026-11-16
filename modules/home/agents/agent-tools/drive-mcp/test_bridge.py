@@ -1,9 +1,13 @@
+import base64
+import http.server
 import importlib.util
 import json
 import os
 import stat
 import tempfile
+import threading
 import unittest
+import urllib.parse
 from unittest import mock
 
 
@@ -130,6 +134,139 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, r"authenticated as wrong@arrofinance\.com, expected adam@williams\.engineer"):
                 self.bridge.cmd_login(["adam@williams.engineer"])
+
+    def test_runtime_profile_binding_permissions_and_precedence(self):
+        self.bridge.save_tokens(
+            "user@example.org",
+            {"access_token": "tok-user", "refresh_token": "rt-user", "expires_in": 3600},
+        )
+        self.bridge.write_active("adam@arrofinance.com")
+
+        self.assertEqual(self.bridge.cmd_bind(["personal", "user@example.org"]), 0)
+        bpath = os.path.join(self.tmp.name, "profiles", "personal")
+        self.assertEqual(stat.S_IMODE(os.stat(bpath).st_mode), 0o600)
+
+        with mock.patch.dict(os.environ, {"DEVELOPER_PROFILE": "personal"}, clear=False):
+            os.environ.pop("DRIVE_ACCOUNT", None)
+            self.assertEqual(self.bridge.read_active(), "user@example.org")
+
+        self.assertEqual(self.bridge.cmd_unbind(["personal"]), 0)
+        self.assertFalse(os.path.exists(bpath))
+
+    def test_query_translation_and_drive_v3_fallback_on_403(self):
+        self.assertEqual(
+            self.bridge.translate_query_to_v3("title contains 'resume'"),
+            "(name contains 'resume') and trashed = false",
+        )
+        self.assertEqual(
+            self.bridge.translate_query_to_v3("owner = 'me' and title contains 'title'"),
+            "('me' in owners and name contains 'title') and trashed = false",
+        )
+
+        class MockPreview403(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b'{"error":"PERMISSION_DENIED"}')
+
+            def log_message(self, *_a):
+                pass
+
+        class MockDriveV3(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/drive/v3/files":
+                    raw = json.dumps(
+                        {
+                            "files": [
+                                {
+                                    "id": "doc-1",
+                                    "name": "Resume.gdoc",
+                                    "mimeType": "application/vnd.google-apps.document",
+                                }
+                            ]
+                        }
+                    ).encode()
+                elif parsed.path == "/drive/v3/files/doc-1":
+                    raw = json.dumps(
+                        {
+                            "id": "doc-1",
+                            "name": "Resume",
+                            "mimeType": "application/vnd.google-apps.document",
+                        }
+                    ).encode()
+                elif parsed.path == "/drive/v3/files/doc-1/export":
+                    raw = b"Resume plain text"
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *_a):
+                pass
+
+        p403 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockPreview403)
+        v3s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockDriveV3)
+        self.addCleanup(p403.shutdown)
+        self.addCleanup(p403.server_close)
+        self.addCleanup(v3s.shutdown)
+        self.addCleanup(v3s.server_close)
+        threading.Thread(target=p403.serve_forever, daemon=True).start()
+        threading.Thread(target=v3s.serve_forever, daemon=True).start()
+
+        src = self._write_src_client("ext-cid", "ext-sec", "ext-proj")
+        self.bridge.cmd_client(["@example.org", src])
+        self.bridge.save_tokens(
+            "user@example.org",
+            {"access_token": "tok-ext", "refresh_token": "rt-ext", "expires_in": 3600},
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DRIVE_MCP_URL": f"http://127.0.0.1:{p403.server_address[1]}/mcp/v1",
+                "DRIVE_V3_URL": f"http://127.0.0.1:{v3s.server_address[1]}/drive/v3",
+            },
+            clear=False,
+        ):
+            r_init = self.bridge.dispatch_single_rpc(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                "user@example.org",
+                "sid-v3",
+            )
+            self.assertEqual(r_init["result"]["serverInfo"]["name"], "drive-mcp-v3-fallback")
+
+            r_search = self.bridge.dispatch_single_rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "search_files", "arguments": {"query": "title contains 'resume'"}},
+                },
+                "user@example.org",
+                "sid-v3",
+            )
+            files = json.loads(r_search["result"]["content"][0]["text"])["files"]
+            self.assertEqual(files[0]["id"], "doc-1")
+
+            r_dl = self.bridge.dispatch_single_rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "download_file_content", "arguments": {"fileId": "doc-1"}},
+                },
+                "user@example.org",
+                "sid-v3",
+            )
+            dl = json.loads(r_dl["result"]["content"][0]["text"])
+            self.assertEqual(base64.b64decode(dl["content"]), b"Resume plain text")
 
 
 if __name__ == "__main__":

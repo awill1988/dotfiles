@@ -93,16 +93,15 @@ let
 
   mkClaudeSettings =
     profile:
-    let
-      driveAccount = resolveDriveAccount profile;
-    in
     pkgs.writeText "claude-settings-${profile.name}.json" (
       builtins.toJSON (
         {
           env =
             (mapAttrs (_: expandHome) (profile.sessionEnv // profile.env))
-            // (optionalAttrs (driveAccount != null) {
-              DRIVE_ACCOUNT = driveAccount;
+            # Only bake DRIVE_ACCOUNT statically when explicitly configured in Nix so
+            # runtime `drive-account bind` and `local.env` overrides are never shadowed.
+            // (optionalAttrs (profile.drive.account != null) {
+              DRIVE_ACCOUNT = profile.drive.account;
             })
             // {
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
@@ -487,6 +486,26 @@ let
           '') (attrNames p.env)}
         fi
       '') resolvedProfiles}
+
+      # Runtime non-repo overrides (kept out of Git and /nix/store):
+      # 1. Per-profile Google Drive binding (`drive-account bind <profile> <email>`)
+      drive_binding_file="''${DRIVE_MCP_DIR:-''${XDG_CONFIG_HOME:-$HOME/.config}/drive-mcp}/profiles/$active_profile"
+      if [ -f "$drive_binding_file" ]; then
+        bound_drive_account="$(head -n 1 "$drive_binding_file" | tr -d '\r\n')"
+        if [ -n "$bound_drive_account" ]; then
+          DRIVE_ACCOUNT="$bound_drive_account"
+          export DRIVE_ACCOUNT
+        fi
+      fi
+
+      # 2. General untracked per-profile runtime environment (`~/.config/profiles/<profile>/local.env`)
+      profile_local_env="''${XDG_CONFIG_HOME:-$HOME/.config}/profiles/$active_profile/local.env"
+      if [ -f "$profile_local_env" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "$profile_local_env"
+        set +a
+      fi
 
       case "''${1:-}" in
         --show-profile)

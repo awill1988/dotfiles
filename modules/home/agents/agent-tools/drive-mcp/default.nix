@@ -127,7 +127,10 @@ in
         StandardErrorPath = log_path;
         EnvironmentVariables = {
           HOME = config.home.homeDirectory;
-          PATH = lib.makeBinPath [ pkgs.coreutils ];
+          PATH = lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.poppler-utils
+          ];
         };
       };
     };
@@ -144,7 +147,12 @@ in
         RestartSec = 5;
         Environment = [
           "HOME=${config.home.homeDirectory}"
-          "PATH=${lib.makeBinPath [ pkgs.coreutils ]}"
+          "PATH=${
+            lib.makeBinPath [
+              pkgs.coreutils
+              pkgs.poppler_utils
+            ]
+          }"
         ];
       };
       Install = {
