@@ -215,6 +215,50 @@ let
     exit 0
   '';
 
+  post-rewrite-hook = pkgs.writeShellScript "git-post-rewrite" ''
+    set -euo pipefail
+
+    rewrite_kind="''${1:-}"
+    stdin_data="$(${pkgs.coreutils}/bin/cat)"
+
+    git_dir="$(${pkgs.git}/bin/git rev-parse --git-dir 2>/dev/null || true)"
+    if [ "$rewrite_kind" = "rebase" ] && [ -n "$git_dir" ] && [ -f "$git_dir/aicommit-shas" ] && [ -n "$stdin_data" ]; then
+      state_file="$git_dir/aicommit-shas"
+      tmp_file="''${state_file}.tmp.$$"
+      printf '%s\n' "$stdin_data" | ${pkgs.gawk}/bin/awk '
+        NR == FNR {
+          if (NF >= 2) {
+            remap[$1] = $2
+          }
+          next
+        }
+        {
+          sha = ($0 in remap) ? remap[$0] : $0
+          if (!seen[sha]++) {
+            lines[++count] = sha
+          }
+        }
+        END {
+          start = (count > 200) ? count - 199 : 1
+          for (i = start; i <= count; i++) {
+            print lines[i]
+          }
+        }
+      ' - "$state_file" > "$tmp_file"
+      ${pkgs.coreutils}/bin/mv "$tmp_file" "$state_file"
+    fi
+
+    if [ -n "$git_dir" ] && [ -f "$git_dir/hooks/post-rewrite" ] && [ -x "$git_dir/hooks/post-rewrite" ]; then
+      current_script="$(${pkgs.coreutils}/bin/realpath "$0")"
+      local_hook="$(${pkgs.coreutils}/bin/realpath "$git_dir/hooks/post-rewrite")"
+      if [ "$current_script" != "$local_hook" ]; then
+        printf '%s\n' "$stdin_data" | "$git_dir/hooks/post-rewrite" "$@"
+      fi
+    fi
+
+    exit 0
+  '';
+
   # rendered through `programs.git.includes`, which home-manager emits after
   # `settings`. as plain `settings` keys they sort before `[user]`, so the
   # primary profile's identity overrode every per-directory profile.
@@ -235,6 +279,29 @@ let
       gawk
     ];
     text = builtins.readFile ./arro-prs.sh;
+  };
+
+  git-aicommit = pkgs.writeShellApplication {
+    name = "git-aicommit";
+    runtimeInputs = with pkgs; [
+      git
+      coreutils
+      gnugrep
+      gawk
+    ];
+    text = builtins.readFile ./git-aicommit.sh;
+  };
+
+  git-shamend = pkgs.writeShellApplication {
+    name = "git-shamend";
+    runtimeInputs = with pkgs; [
+      git
+      coreutils
+      gnugrep
+      gawk
+      git-aicommit
+    ];
+    text = builtins.readFile ./git-shamend.sh;
   };
 in
 {
@@ -268,14 +335,11 @@ in
           whitespace = "trailing-space,space-before-tab";
           hooksPath = "${config.xdg.configHome}/git/hooks";
         };
-        alias =
-          let
-            aicommits_lowercase = ''!sh -c 'aicommits --type conventional "$@" && git log -1 --format=%B HEAD | tr "[:upper:]" "[:lower:]" | git commit --amend --no-edit -F -' -'';
-          in
-          {
-            ccommit = aicommits_lowercase;
-            arro-prs = "!arro-prs";
-          };
+        alias = {
+          aicommit = "!git-aicommit";
+          shamend = "!git-shamend";
+          arro-prs = "!arro-prs";
+        };
         color.ui = "auto";
         commit.verbose = true;
         diff.submodule = "log";
@@ -439,12 +503,23 @@ in
       executable = true;
     };
 
+    xdg.configFile."git/hooks/post-rewrite" = {
+      source = post-rewrite-hook;
+      executable = true;
+    };
+
+    home.shellAliases = {
+      aicommit = "git aicommit";
+    };
+
     home.packages = with pkgs; [
       git-ssh-sign
       gh
       act
       maestro
       arro-prs
+      git-aicommit
+      git-shamend
     ];
 
     home.activation.generate-allowed-signers = mkIf (enableSigning && useSsh) (

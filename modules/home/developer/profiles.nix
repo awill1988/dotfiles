@@ -224,6 +224,7 @@ let
             seasonalThemes = false;
           };
           agentMode = "plan";
+          colorScheme = "terminal";
           model = "Gemini 4 Carbon (Medium)";
           permissions = permsLib.toAgyPermissions profile.agents.permissions;
           mcpServers = {
@@ -332,14 +333,26 @@ let
     text = ''
       cwd="$(pwd -P)"
       active_profile=""
+      folder_drive_account=""
 
       # 1. Match folderOverrides (highest priority)
       ${concatMapStringsSep "\n" (overridePath: ''
         expanded_override="${builtins.replaceStrings [ "~" ] [ "$HOME" ] overridePath}"
         if [[ "$cwd" == "$expanded_override" || "$cwd" == "$expanded_override"/* ]]; then
           active_profile="${cfg.folderOverrides.${overridePath}.inherits or primaryProfile.name}"
+          ${optionalString (cfg.folderOverrides.${overridePath}.drive.account != null) ''
+            folder_drive_account=${lib.escapeShellArg cfg.folderOverrides.${overridePath}.drive.account}
+          ''}
         fi
       '') (attrNames cfg.folderOverrides)}
+
+      # A gateway client may inherit an explicit account from its launcher.
+      inherited_drive_account="''${DRIVE_ACCOUNT:-}"
+      client_drive_account="''${folder_drive_account:-$inherited_drive_account}"
+      if [[ "''${1:-}" == --show-client-drive-account && -n "$client_drive_account" ]]; then
+        echo "$client_drive_account"
+        exit 0
+      fi
 
       # 2. Match pathPrefixes (directory match wins over environment defaults)
       if [ -z "$active_profile" ]; then
@@ -507,12 +520,16 @@ let
         set +a
       fi
 
+      if [[ -n "$folder_drive_account" ]]; then
+        export DRIVE_ACCOUNT="$folder_drive_account"
+      fi
+
       case "''${1:-}" in
         --show-profile)
           echo "$active_profile"
           exit 0
           ;;
-        --show-drive-account)
+        --show-drive-account|--show-client-drive-account)
           if [ -n "''${DRIVE_ACCOUNT:-}" ]; then
             echo "$DRIVE_ACCOUNT"
           fi

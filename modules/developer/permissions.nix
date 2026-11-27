@@ -322,6 +322,8 @@ rec {
         "gh *"
         "wt *"
         "git-ssh-sign *"
+        "git-aicommit *"
+        "git-shamend *"
 
         # Rust toolchain
         "cargo *"
@@ -376,8 +378,6 @@ rec {
         "eslint *"
         "biome *"
         "prettier *"
-        "aicommits *"
-        "aic *"
 
         # Elixir & Erlang toolchain
         "elixir *"

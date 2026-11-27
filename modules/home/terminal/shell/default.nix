@@ -165,20 +165,15 @@ in
             fi
           }
 
-          _check_theme_polarity() {
-            local marker="$HOME/.local/state/theme/polarity"
-            if [ -f "$marker" ]; then
-              local current_pol
-              current_pol="$(<"$marker")"
-              if [ -n "$current_pol" ] && [ "$current_pol" != "''${THEME_POLARITY:-}" ]; then
-                if [ -f "$HOME/.local/state/theme/env.zsh" ]; then
-                  source "$HOME/.local/state/theme/env.zsh" 2>/dev/null || true
-                fi
-              fi
+          _check_active_theme() {
+            local state_dir="$HOME/.local/state/theme"
+            if [[ -r "$state_dir/active-theme" && -r "$state_dir/polarity" && -r "$state_dir/env.zsh" ]] &&
+               [[ "$(<"$state_dir/active-theme")" != "''${ACTIVE_THEME:-}" || "$(<"$state_dir/polarity")" != "''${THEME_POLARITY:-}" ]]; then
+              source "$state_dir/env.zsh"
             fi
           }
           autoload -Uz add-zsh-hook
-          add-zsh-hook precmd _check_theme_polarity
+          add-zsh-hook precmd _check_active_theme
 
           if [ -t 0 ] && command -v ${pkgs.pass}/bin/pass >/dev/null 2>&1; then
             if [ -n "''${PASSWORD_STORE_DIR:-}" ] && [ ! -f "''${PASSWORD_STORE_DIR}/.gpg-id" ] && [ -n "''${KEY_ID:-}" ]; then

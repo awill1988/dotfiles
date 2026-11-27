@@ -70,13 +70,7 @@ local function get_active_theme_file()
 		end
 	end
 
-	local path = vim.fn.expand("~/projects/awill1988/dotfiles/home/active-theme.nix")
-	local content = read_file(path)
-	if not content then
-		return nil
-	end
-	local theme = content:gsub('["\r\n%s]', "")
-	return theme ~= "" and theme or nil
+	return nil
 end
 
 local function detect_polarity(base00, theme_name)
@@ -191,7 +185,7 @@ function M.apply()
 		polarity = state_polarity or vim.env.NVIM_THEME_POLARITY or detect_polarity(env_palette.base00, theme_name)
 	else
 		palette = stylix_data and stylix_data.palette
-		theme_name = file_theme or env_theme or (stylix_data and stylix_data.slug) or "gruvbox-dark"
+		theme_name = file_theme or env_theme or (stylix_data and stylix_data.slug) or "catppuccin-mocha"
 		polarity = state_polarity
 			or (palette and palette.base00 and detect_polarity(palette.base00, theme_name))
 			or detect_polarity(nil, theme_name)
@@ -218,38 +212,14 @@ function M.apply()
 	pcall(vim.api.nvim_exec_autocmds, "ColorScheme", { pattern = theme_name, modeline = false })
 end
 
-function M.get_theme_pair(current_theme)
-	local pairs_map = {
-		["gruvbox-dark"] = "gruvbox-light",
-		["gruvbox-light"] = "gruvbox-dark",
-		["catppuccin-mocha"] = "catppuccin-latte",
-		["catppuccin-latte"] = "catppuccin-mocha",
-		["rose-pine"] = "rose-pine-dawn",
-		["rose-pine-dawn"] = "rose-pine",
-	}
-	if pairs_map[current_theme] then
-		return pairs_map[current_theme]
-	end
-	if current_theme:find("light") then
-		return (current_theme:gsub("light", "dark"))
-	elseif current_theme:find("dark") then
-		return (current_theme:gsub("dark", "light"))
-	end
-	return current_theme
-end
-
 function M.toggle()
-	local current = get_active_theme_file() or vim.g.colors_name or "gruvbox-dark"
-	local pair = M.get_theme_pair(current)
-	local theme_file = vim.fn.expand("~/projects/awill1988/dotfiles/home/active-theme.nix")
-	local f = io.open(theme_file, "w")
-	if f then
-		f:write(string.format('"%s"\n', pair))
-		f:close()
-	end
-
-	pcall(vim.fn.jobstart, { "theme-switch", "set", pair })
-	M.apply()
+	vim.fn.jobstart({ "theme-switch", "toggle-mode" }, {
+		on_exit = function(_, code)
+			if code == 0 then
+				M.apply()
+			end
+		end,
+	})
 end
 
 function M.auto_sync()
@@ -276,7 +246,6 @@ function M.setup_auto_sync()
 		vim.fn.expand("~/.config/stylix/palette.json"),
 		vim.fn.expand("~/.local/state/theme/active-theme"),
 		vim.fn.expand("~/.local/state/theme/polarity"),
-		vim.fn.expand("~/projects/awill1988/dotfiles/home/active-theme.nix"),
 	}
 
 	for _, path in ipairs(watch_paths) do

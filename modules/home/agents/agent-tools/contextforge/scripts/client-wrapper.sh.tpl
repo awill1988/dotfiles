@@ -23,13 +23,10 @@ else
   exit 1
 fi
 
-# Resolve profile-scoped DRIVE_ACCOUNT (falls back to CWD routing for GUI clients)
-if [[ -z "${DRIVE_ACCOUNT:-}" ]]; then
-  if [[ -x "@PROFILE_ROUTER@" ]]; then
-    DRIVE_ACCOUNT="$("@PROFILE_ROUTER@" --show-drive-account 2>/dev/null || true)"
-  elif command -v profile-router >/dev/null 2>&1; then
-    DRIVE_ACCOUNT="$(profile-router --show-drive-account 2>/dev/null || true)"
-  fi
+if [[ -x "@PROFILE_ROUTER@" ]]; then
+  DRIVE_ACCOUNT="$("@PROFILE_ROUTER@" --show-client-drive-account)"
+elif command -v profile-router >/dev/null 2>&1; then
+  DRIVE_ACCOUNT="$(profile-router --show-client-drive-account)"
 fi
 
 extra_args=()

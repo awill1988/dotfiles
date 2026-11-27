@@ -22,6 +22,14 @@ let
       # bypass socks proxy for claude and mcp servers
       unset ALL_PROXY all_proxy SOCKS_PROXY socks_proxy
 
+      polarity="${config.home.sessionVariables.THEME_POLARITY or "dark"}"
+      if [[ -r "$HOME/.local/state/theme/polarity" ]]; then
+        polarity="$(<"$HOME/.local/state/theme/polarity")"
+      fi
+      case "$polarity" in
+        light|dark) set -- --settings "{\"theme\":\"$polarity-ansi\"}" "$@" ;;
+      esac
+
       export DISABLE_AUTOUPDATER=1
       export DISABLE_UPDATES=1
       export DISABLE_UPGRADE_COMMAND=1

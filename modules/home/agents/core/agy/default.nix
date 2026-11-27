@@ -45,6 +45,7 @@ let
         seasonalThemes = false;
       };
       agentMode = "plan";
+      colorScheme = "terminal";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
         if config ? developer && config.developer ? baseline then
@@ -89,6 +90,7 @@ let
         seasonalThemes = false;
       };
       agentMode = "plan";
+      colorScheme = "terminal";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
         if config ? developer && config.developer.profiles ? work then

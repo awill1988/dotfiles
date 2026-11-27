@@ -45,10 +45,17 @@ colorscheme.apply()
 assert(vim.o.background == "light", "light polarity was not detected for active light theme")
 assert(vim.g.colors_name == "gruvbox-light", "gruvbox-light theme name was not resolved")
 
--- Pair mapping tests
-assert(colorscheme.get_theme_pair("gruvbox-dark") == "gruvbox-light", "pair mapping for gruvbox-dark failed")
-assert(colorscheme.get_theme_pair("gruvbox-light") == "gruvbox-dark", "pair mapping for gruvbox-light failed")
-assert(colorscheme.get_theme_pair("catppuccin-mocha") == "catppuccin-latte", "pair mapping for mocha failed")
-assert(colorscheme.get_theme_pair("catppuccin-latte") == "catppuccin-mocha", "pair mapping for latte failed")
+local jobstart = vim.fn.jobstart
+local toggle_command
+vim.fn.jobstart = function(command, options)
+	toggle_command = command
+	vim.env.ACTIVE_THEME = "catppuccin-latte"
+	options.on_exit(1, 0)
+	return 1
+end
+colorscheme.toggle()
+vim.fn.jobstart = jobstart
+assert(vim.deep_equal(toggle_command, { "theme-switch", "toggle-mode" }), "toggle must use the shared selector")
+assert(vim.g.colors_name == "catppuccin-latte", "toggle must apply the completed selection")
 
 print("colorscheme-tests-ok")

@@ -54,6 +54,16 @@ let
         export OTEL_LOGS_EXPORTER=none
         export DO_NOT_TRACK=1
 
+        theme="${config.home.sessionVariables.ACTIVE_THEME or ""}"
+        if [[ -r "$HOME/.local/state/theme/active-theme" ]]; then
+          theme="$(<"$HOME/.local/state/theme/active-theme")"
+        fi
+        case "$theme" in
+          catppuccin-mocha|catppuccin-latte|gruvbox-dark|gruvbox-light|dracula|nord)
+            set -- -c "tui.theme=$theme" "$@"
+            ;;
+        esac
+
         exec "${cfg.package}/bin/codex" "$@"
       }
 

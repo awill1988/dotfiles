@@ -150,7 +150,7 @@ in
           "PATH=${
             lib.makeBinPath [
               pkgs.coreutils
-              pkgs.poppler_utils
+              pkgs.poppler-utils
             ]
           }"
         ];

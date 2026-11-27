@@ -12,37 +12,6 @@ let
   pnpmPkg = pkgs.pnpm.override { nodejs = nodePkg; };
   expoCliVersion = "57.0.22";
   npmPrefix = "${config.xdg.dataHome}/npm";
-  # npm registry tarball ships prebuilt dist/cli.mjs; wrap with our node to avoid global npm install.
-  aicommitsPkg = pkgs.stdenvNoCC.mkDerivation rec {
-    pname = "aicommits";
-    version = "1.11.0";
-
-    src = pkgs.fetchurl {
-      url = "https://registry.npmjs.org/aicommits/-/${pname}-${version}.tgz";
-      hash = "sha256-t0zyXrMetwmNAfSCzWSofi9Z1++hH1Jz+7NT816FDF0=";
-    };
-
-    sourceRoot = "package";
-    dontBuild = true;
-    nativeBuildInputs = [ pkgs.makeWrapper ];
-
-    installPhase = ''
-      runHook preInstall
-      mkdir -p $out/share/${pname} $out/bin
-      cp -r dist $out/share/${pname}
-      makeWrapper ${nodePkg}/bin/node $out/bin/${pname} \
-        --add-flags $out/share/${pname}/dist/cli.mjs
-      ln -s $out/bin/${pname} $out/bin/aic
-      runHook postInstall
-    '';
-
-    meta = {
-      description = "AI-assisted git commit message generator";
-      homepage = "https://github.com/Nutlope/aicommits";
-      license = lib.licenses.mit;
-      mainProgram = "aicommits";
-    };
-  };
 in
 {
   options.modules.dev.node = {
@@ -73,7 +42,6 @@ in
       nodePkg
       pnpmPkg
       # global npm packages
-      aicommitsPkg
       pkgs.nodePackages.typescript
       pkgs.nodePackages.eslint
       pkgs.nodePackages.prettier

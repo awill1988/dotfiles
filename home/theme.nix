@@ -131,10 +131,10 @@ let
 
   darwinThemeListenerRunner = pkgs.writeShellScriptBin "darwin-theme-listener" ''
     set -eu
-    BIN="$HOME/.local/state/theme/darwin-theme-listener.bin"
     SRC="${darkModeListenerScript}"
+    BIN="$HOME/.local/state/theme/$(basename "$SRC").bin"
     mkdir -p "$HOME/.local/state/theme"
-    if [ ! -x "$BIN" ] || [ "$SRC" -nt "$BIN" ]; then
+    if [ ! -x "$BIN" ]; then
       if command -v /usr/bin/swiftc >/dev/null 2>&1; then
         /usr/bin/swiftc -O -o "$BIN" "$SRC" 2>/dev/null || rm -f "$BIN"
       fi
@@ -155,7 +155,6 @@ let
         if [ ! -d "$THEMES_DIR" ] && [ -d "${alacrittyThemes}" ]; then
           THEMES_DIR="${alacrittyThemes}"
         fi
-        ACTIVE_THEME_FILE="${config.home.homeDirectory}/projects/awill1988/dotfiles/home/active-theme.nix"
 
         get_theme_family() {
           case "$1" in
@@ -171,7 +170,7 @@ let
         }
 
         get_family_variant() {
-          fam="''${1:-gruvbox}"
+          fam="''${1:-${themeMeta.family}}"
           pol="''${2:-dark}"
           case "$fam" in
             catppuccin)
@@ -204,8 +203,6 @@ let
         get_current_theme() {
           if [ -f "$STATE_DIR/active-theme" ]; then
             tr -d '[:space:]' < "$STATE_DIR/active-theme"
-          elif [ -f "$ACTIVE_THEME_FILE" ]; then
-            tr -d '"' < "$ACTIVE_THEME_FILE" | tr -d '[:space:]'
           else
             echo "${active}"
           fi
@@ -254,8 +251,6 @@ let
               nvim --server "$sock" --remote-send '<Cmd>ThemeReload<CR>' 2>/dev/null || true
             done < <(find "$search_dir" -maxdepth 3 -type s \( -name "nvim.*" -o -name "0" \) 2>/dev/null || true)
           done
-
-          killall -USR1 zsh 2>/dev/null || true
         }
 
         apply_theme() {
@@ -296,10 +291,6 @@ let
           if [ -f "$alacritty_target" ]; then
             mkdir -p "$(dirname "$alacritty_dest")"
             install -m 644 "$alacritty_target" "$alacritty_dest"
-          fi
-
-          if [ -f "$ACTIVE_THEME_FILE" ]; then
-            printf '"%s"\n' "$target" > "$ACTIVE_THEME_FILE"
           fi
 
           notify_apps "$target" "$pol"

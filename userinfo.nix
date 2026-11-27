@@ -203,6 +203,14 @@
 
   # Layer 4: Per-Folder Overrides
   folderOverrides = {
+    "~/.local/share/linkedin-profile-manager/career/sources/personal" = {
+      inherits = "personal";
+      drive.account = "adamwt88@gmail.com";
+    };
+    "~/.local/share/linkedin-profile-manager/career/sources/professional" = {
+      inherits = "personal";
+      drive.account = "adam@williams.engineer";
+    };
     "~/projects/arro/security-audit" = {
       inherits = "work";
       aws.profile = "arro-audit-role";
