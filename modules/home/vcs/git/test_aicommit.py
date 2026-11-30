@@ -301,7 +301,7 @@ sys.stdout.write(reply + "\\n")
     def test_edit_flag_forwards_to_git_editor(self):
         editor = self.bin_dir / "fake-editor"
         editor.write_text(
-            "#!/usr/bin/env python3\n"
+            f"#!{sys.executable}\n"
             "import pathlib, sys\n"
             "p = pathlib.Path(sys.argv[1])\n"
             "p.write_text(p.read_text().rstrip() + '\\n\\ndetails from editor\\n')\n"
