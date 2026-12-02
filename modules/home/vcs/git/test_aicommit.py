@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import sys
 import stat
 import subprocess
 import tempfile
@@ -53,7 +55,7 @@ class GitAicommitTests(unittest.TestCase):
         # Shadowed plugin binary: fails loudly if PATH resolution ever falls through to git-extra-commands.
         plugin_shamend = self.plugin_bin_dir / "git-shamend"
         plugin_shamend.write_text(
-            "#!/usr/bin/env sh\n"
+            f"#!{shutil.which('sh')}\n"
             'echo "error: shadowed plugin git-shamend should not run" >&2\n'
             "exit 99\n"
         )
@@ -180,7 +182,7 @@ sys.stdout.write(reply + "\\n")
 
     def install_stub(self, name, content):
         target = self.bin_dir / name
-        target.write_text(content)
+        target.write_text(content.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1))
         target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     def git(self, *args, env_overrides=None, cwd=None):
@@ -299,7 +301,7 @@ sys.stdout.write(reply + "\\n")
     def test_edit_flag_forwards_to_git_editor(self):
         editor = self.bin_dir / "fake-editor"
         editor.write_text(
-            "#!/usr/bin/env python3\n"
+            f"#!{sys.executable}\n"
             "import pathlib, sys\n"
             "p = pathlib.Path(sys.argv[1])\n"
             "p.write_text(p.read_text().rstrip() + '\\n\\ndetails from editor\\n')\n"

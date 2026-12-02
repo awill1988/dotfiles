@@ -115,8 +115,8 @@ trap cleanup EXIT
 rebase_ok=true
 if [ "$is_aicommit" = true ]; then
   seq_editor="$(mktemp "${TMPDIR:-/tmp}/git-shamend-seq.XXXXXX")"
-  cat >"$seq_editor" <<'EOF'
-#!/usr/bin/env sh
+  printf '#!%s\n' "$BASH" >"$seq_editor"
+  cat >>"$seq_editor" <<'EOF'
 set -eu
 todo="$1"
 awk '
