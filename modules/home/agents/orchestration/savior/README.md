@@ -1,0 +1,77 @@
+# Savior development launcher
+
+Savior rewrites supported Claude Code prompt submissions locally. This Home
+Manager module loads its source plugin through the existing `claude` and
+`claude-secondary` wrappers, after profile routing. It preserves each client's
+configured account and settings directory.
+
+The module defaults to enabled when `programs.claude.enable` is enabled.
+`programs.savior.enable = false` restores the ordinary Claude launch path.
+`programs.savior.repository` selects the upstream Git repository; refreshes track
+its `main` branch. This explicitly trusts source code from that branch to run
+under the current user during setup.
+
+## Activation
+
+The shared Home Manager activation hook attempts `savior refresh`. On macOS it
+runs within nix-darwin's Home Manager activation as the configured user. WSL
+uses the standalone Home Manager activation package and builds Linux artifacts
+inside WSL. This does not install a plugin into a native Windows `claude.exe`.
+
+Use the repository's [platform activation commands](../../../../../README.md#platform-activation--permissions).
+New source files must be included in Git's index before a Git-backed flake sees
+them; `path:.` can be used to evaluate an unstaged working tree.
+
+## Refresh and recovery
+
+```sh
+savior refresh
+savior status
+claude-secondary
+```
+
+Before activation, run `nix run .#savior -- refresh` or
+`nix run .#savior -- status` from this repository on either supported platform.
+
+`refresh` resolves the current `main` commit, fetches that exact revision into a
+private checkout, installs locked Node dependencies, builds native components,
+downloads checksum-verified model files, and runs upstream `npm run verify`.
+Client compatibility and the local detector's `doctor` check must also pass
+before the `current` symlink changes. Repeated activation of an unchanged commit
+and toolchain reruns the readiness checks without rebuilding.
+
+Setup may access the network. Launching an installed build does not refresh it
+or download model files. Ordinary launches recheck client compatibility and local
+detector readiness, then pass the resolved checkout through `--plugin-dir`.
+Inference remains offline. Open `/savior` in the new session to check plugin
+readiness; local setup checks alone do not establish provider receipt.
+
+If a refresh fails, activation reports the failure and retains the preceding
+verified checkout. If no usable checkout exists, ordinary launches stop;
+management commands such as `claude plugin list` and `claude --version` remain
+available. A failed compatibility check also stops ordinary launches.
+
+Builds and `refresh.log` live in `programs.savior.stateDirectory`, defaulting to
+`$XDG_STATE_HOME/savior`. The setup log contains build and synthetic-test output;
+the launcher does not log prompt arguments. Previous checkouts remain available
+to running sessions and are not automatically deleted. Changing the Nix
+generation does not roll back this mutable `main` checkout.
+
+## Verification
+
+```sh
+python3 -m unittest discover -s modules/home/agents/orchestration/savior -v
+nix build path:.#checks.aarch64-darwin.savior --no-link
+nix flake check path:. --no-build --all-systems
+```
+
+On WSL, select `checks.x86_64-linux.savior`. These checks exercise installation
+transactions and launch contracts with synthetic fixtures; runtime replacement
+and provider receipt require separate installed-client verification.
+
+The manager is Python and has no separate compiled debug/release modes. Its
+upstream native build uses release mode. For manager debugging, run
+`python3 -m pdb savior.py /nix/store/...-savior-settings.json refresh` from this
+directory, using the settings path in the installed `savior` wrapper. Python
+allocation profiling can use `python3 -X tracemalloc` with the same arguments;
+it does not measure native inference memory.

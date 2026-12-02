@@ -281,6 +281,14 @@
       };
 
       checks = forAllSystems (system: {
+        savior = import ./modules/home/agents/orchestration/savior/check.nix {
+          pkgs = import inputs.nixpkgs { inherit system; };
+          home_config =
+            if system == "aarch64-darwin" then
+              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+            else
+              self.homeConfigurations.wsl-debian-personal.config;
+        };
         agent-permissions = import ./modules/developer/permissions-check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
@@ -313,6 +321,7 @@
 
         # AI Agents & MCP Ecosystem
         home-agent-claude = import ./modules/home/agents/core/claude;
+        home-agent-savior = import ./modules/home/agents/orchestration/savior;
         home-agent-codex = import ./modules/home/agents/core/codex;
         home-agent-agy = import ./modules/home/agents/core/agy;
         home-agent-opencode = import ./modules/home/agents/core/opencode;
@@ -410,6 +419,11 @@
           };
         in
         {
+          savior =
+            if system == "aarch64-darwin" then
+              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}.programs.savior.package
+            else
+              self.homeConfigurations.wsl-debian-personal.config.programs.savior.package;
           inherit (pkgs)
             codex
             agy
