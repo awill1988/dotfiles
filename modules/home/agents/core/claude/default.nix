@@ -11,6 +11,14 @@ let
   claude_state = "${config.xdg.stateHome}/claude";
 
   base_package = pkgs.claude;
+  launch_command =
+    if config.programs.savior.enable then
+      [
+        "${config.programs.savior.package}/bin/savior"
+        "launch"
+      ]
+    else
+      [ "${base_package}/bin/claude" ];
 
   # wrapper delegates profile resolution directly to profile-router
   claude_wrapper = pkgs.writeShellApplication {
@@ -76,14 +84,14 @@ let
       ${
         if config.developer.profileRouter != null then
           ''
-            exec "${config.developer.profileRouter}/bin/profile-router" "${base_package}/bin/claude" "$@"
+            exec "${config.developer.profileRouter}/bin/profile-router" ${lib.escapeShellArgs launch_command} "$@"
           ''
         else
           ''
             if command -v profile-router >/dev/null 2>&1; then
-              exec profile-router "${base_package}/bin/claude" "$@"
+              exec profile-router ${lib.escapeShellArgs launch_command} "$@"
             else
-              exec "${base_package}/bin/claude" "$@"
+              exec ${lib.escapeShellArgs launch_command} "$@"
             fi
           ''
       }
