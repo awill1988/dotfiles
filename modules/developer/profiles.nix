@@ -7,21 +7,73 @@
 with lib;
 let
   permsLib = import ./permissions.nix { inherit lib; };
+  mcp_oauth_type = types.submodule {
+    options = {
+      clientId = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "OAuth client ID for HTTP or SSE MCP servers";
+      };
+      callbackPort = mkOption {
+        type = types.nullOr types.port;
+        default = null;
+        description = "Fixed OAuth callback port for pre-registered redirect URIs";
+      };
+      authServerMetadataUrl = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Override OAuth authorization server metadata HTTPS URL";
+      };
+      scopes = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Space-delimited OAuth scopes";
+      };
+    };
+  };
+
   mcp_server_type = types.submodule {
     options = {
+      type = mkOption {
+        type = types.nullOr (
+          types.enum [
+            "stdio"
+            "http"
+            "sse"
+          ]
+        );
+        default = null;
+        description = "MCP transport type (stdio, http, or sse)";
+      };
       command = mkOption {
-        type = types.str;
-        description = "Command to run the MCP server";
+        type = types.nullOr types.str;
+        default = null;
+        description = "Command to run a stdio MCP server";
       };
       args = mkOption {
         type = types.listOf types.str;
         default = [ ];
-        description = "Arguments for the MCP server command";
+        description = "Arguments for the stdio MCP server command";
       };
       env = mkOption {
         type = types.attrsOf types.str;
         default = { };
-        description = "Environment variables for the MCP server";
+        description = "Environment variables for the stdio MCP server";
+      };
+      url = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Endpoint URL for an HTTP or SSE MCP server";
+      };
+      headers = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "HTTP headers for an HTTP or SSE MCP server";
+      };
+      oauth = mkOption {
+        type = types.nullOr mcp_oauth_type;
+        default = null;
+        description = "Optional OAuth settings for an HTTP or SSE MCP server";
       };
       disabledTools = mkOption {
         type = types.listOf types.str;
@@ -428,6 +480,12 @@ in
       type = types.attrsOf types.anything;
       default = { };
       description = "Fully resolved profile matrix after applying inheritance and host overrides.";
+    };
+
+    claudeUserConfigs = mkOption {
+      type = types.attrsOf types.path;
+      default = { };
+      description = "Generated Claude user MCP config JSON files keyed by profile name.";
     };
   };
 }

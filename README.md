@@ -108,8 +108,8 @@ All identity details, profiles, machine definitions, and path overrides are decl
       agents.claude = {
         excludeMcpServers = [ "blender" ];
         mcpServers = {
-          atlassian = { command = "npx"; args = [ "-y" "mcp-remote" "https://mcp.atlassian.com/v2/mcp" ]; };
-          linear = { command = "npx"; args = [ "-y" "mcp-remote" "https://mcp.linear.app/mcp" ]; };
+          atlassian = { type = "http"; url = "https://mcp.atlassian.com/v2/mcp"; };
+          linear = { type = "http"; url = "https://mcp.linear.app/mcp"; };
         };
       };
     };

@@ -56,16 +56,77 @@ let
   # List of fully resolved profiles
   resolvedProfiles = map resolveProfile profilesList;
 
+  serializeClaudeMcpServer =
+    server:
+    if server.url != null then
+      let
+        cleanOauth =
+          if server.oauth == null then
+            { }
+          else
+            filterAttrs (_: v: v != null) {
+              inherit (server.oauth)
+                clientId
+                callbackPort
+                authServerMetadataUrl
+                scopes
+                ;
+            };
+      in
+      {
+        type = if server.type != null then server.type else "http";
+        inherit (server) url;
+      }
+      // optionalAttrs (server.headers != { }) {
+        inherit (server) headers;
+      }
+      // optionalAttrs (cleanOauth != { }) {
+        oauth = cleanOauth;
+      }
+    else
+      {
+        inherit (server)
+          command
+          args
+          env
+          ;
+      }
+      // optionalAttrs (server.type != null) {
+        inherit (server) type;
+      };
+
+  validateClaudeMcpServer =
+    profileName: serverName: server:
+    let
+      hasCommand = server.command != null && server.command != "";
+      hasUrl = server.url != null && server.url != "";
+      validTransportChoice = hasCommand != hasUrl;
+      validStdio =
+        !hasCommand
+        || (
+          (server.type == null || server.type == "stdio") && server.headers == { } && server.oauth == null
+        );
+      validHttp =
+        !hasUrl
+        || (
+          (server.type == null || server.type == "http" || server.type == "sse")
+          && server.args == [ ]
+          && server.env == { }
+        );
+    in
+    {
+      assertion = validTransportChoice && validStdio && validHttp;
+      message = "developer.profiles.${profileName}.agents.claude.mcpServers.${serverName}: specify exclusively either `command` (stdio) or `url` (http/sse) with matching transport options.";
+    };
+
   mkClaudeUserConfig =
     profile:
     let
-      filteredMcpServers =
-        lib.mapAttrs (_: server: lib.filterAttrs (k: v: !(k == "disabledTools" && v == [ ])) server)
-          (
-            lib.filterAttrs (
-              name: _: !builtins.elem name profile.agents.claude.excludeMcpServers
-            ) profile.agents.claude.mcpServers
-          );
+      filteredMcpServers = lib.mapAttrs (_: serializeClaudeMcpServer) (
+        lib.filterAttrs (
+          name: _: !builtins.elem name profile.agents.claude.excludeMcpServers
+        ) profile.agents.claude.mcpServers
+      );
     in
     pkgs.writeText "claude-user-config-${profile.name}.json" (
       builtins.toJSON {
@@ -570,11 +631,21 @@ in
   imports = [ ../../developer/profiles.nix ];
 
   config = mkIf (cfg.profiles != { }) {
+    assertions = concatMap (
+      p:
+      mapAttrsToList (
+        serverName: server: validateClaudeMcpServer p.name serverName server
+      ) p.agents.claude.mcpServers
+    ) resolvedProfiles;
+
     programs.claude.enable = true;
     programs.agy.enable = true;
     programs.opencode.enable = true;
     developer.profileRouter = profile-router;
     developer.resolvedProfiles = listToAttrs (map (p: nameValuePair p.name p) resolvedProfiles);
+    developer.claudeUserConfigs = listToAttrs (
+      map (p: nameValuePair p.name (mkClaudeUserConfig p)) resolvedProfiles
+    );
     home.packages = [ profile-router ] ++ (map mkOpencodeProfileWrapper resolvedProfiles);
     # unlike `env`, which profile-router exports only on a cwd match, these reach every
     # shell; conflicting values across profiles fail evaluation rather than one winning

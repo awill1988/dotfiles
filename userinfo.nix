@@ -69,18 +69,12 @@
         excludeMcpServers = [ "blender" ];
         mcpServers = {
           atlassian = {
-            command = "mcp-remote-wrapper";
-            args = [
-              "https://mcp.atlassian.com/v2/mcp"
-              "43012"
-            ];
+            type = "http";
+            url = "https://mcp.atlassian.com/v2/mcp";
           };
           linear = {
-            command = "mcp-remote-wrapper";
-            args = [
-              "https://mcp.linear.app/mcp"
-              "43013"
-            ];
+            type = "http";
+            url = "https://mcp.linear.app/mcp";
           };
           vanta = {
             command = "npx";
@@ -115,28 +109,19 @@
             };
           };
           posthog = {
-            command = "mcp-remote-wrapper";
-            args = [
-              "https://mcp.posthog.com/mcp"
-              "43014"
-            ];
+            type = "http";
+            url = "https://mcp.posthog.com/mcp";
           };
           sentry = {
-            command = "mcp-remote-wrapper";
-            args = [
-              "https://mcp.sentry.dev/mcp"
-              "43015"
-            ];
+            type = "http";
+            url = "https://mcp.sentry.dev/mcp";
           };
           # official customer.io server (us region, streamable http). per-user
           # oauth only: an account admin enables mcp under workspace settings,
           # then /mcp in claude authenticates with your own customer.io login.
           customerio = {
-            command = "mcp-remote-wrapper";
-            args = [
-              "https://mcp.customer.io/mcp"
-              "43016"
-            ];
+            type = "http";
+            url = "https://mcp.customer.io/mcp";
           };
           grafana = {
             command = "uvx";
