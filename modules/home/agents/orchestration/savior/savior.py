@@ -28,7 +28,19 @@ class Savior:
         subprocess.run(args, cwd=directory, env=env, stdout=output,
                        stderr=subprocess.STDOUT, check=True, timeout=3600)
 
+    def apply_replacement_defaults(self, env):
+        env = dict(env)
+        if "SAVIOR_REPLACEMENT_STRATEGY" not in env and "SAVIOR_REPLACEMENT" not in env:
+            strategy = self.settings.get("replacement_strategy")
+            marker = self.settings.get("replacement")
+            if strategy is not None:
+                env["SAVIOR_REPLACEMENT_STRATEGY"] = strategy
+            if marker is not None:
+                env["SAVIOR_REPLACEMENT"] = marker
+        return env
+
     def qualify(self, checkout, env, output):
+        env = self.apply_replacement_defaults(env)
         env = dict(env, SAVIOR_MODEL_DIR=str(checkout / ".cache/models/mudes-en-base"),
                    SAVIOR_CLAUDE_BINARY=self.settings["claude"])
         self.run(["npm", "run", "check:claude"], checkout, env, output)
@@ -114,10 +126,14 @@ class Savior:
             os.execv(self.settings["claude"], [self.settings["claude"], *args])
         checkout, _ = self.current()
         env = self.setup_environment()
+        for key in ("SAVIOR_REPLACEMENT_STRATEGY", "SAVIOR_REPLACEMENT"):
+            if key in os.environ:
+                env[key] = os.environ[key]
         with open(os.devnull, "w") as output:
             self.qualify(checkout, env, output)
         # Preserve the profile router's environment and user replacement preferences.
-        env = dict(os.environ, SAVIOR_MODEL_DIR=str(checkout / ".cache/models/mudes-en-base"))
+        env = self.apply_replacement_defaults(os.environ)
+        env["SAVIOR_MODEL_DIR"] = str(checkout / ".cache/models/mudes-en-base")
         env.pop("SAVIOR_RUNTIME_DIR", None)
         env.pop("SAVIOR_RELEASE_MANIFEST_SHA256", None)
         os.execve(self.settings["claude"],

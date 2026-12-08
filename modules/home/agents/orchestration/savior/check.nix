@@ -13,6 +13,8 @@ pkgs.runCommand "savior-refresh-contracts"
         claude = toString home_config.home.file.".local/bin/claude".source;
         secondary = toString home_config.home.file.".local/bin/claude-secondary".source;
         state_dir = home_config.programs.savior.stateDirectory;
+        replacement_strategy = home_config.programs.savior.replacementStrategy;
+        replacement = home_config.programs.savior.replacement;
         home_dir = home_config.home.homeDirectory;
         system = pkgs.stdenv.hostPlatform.system;
       }

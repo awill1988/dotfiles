@@ -24,6 +24,8 @@ let
       state_dir = cfg.stateDirectory;
       repository = cfg.repository;
       claude = "${pkgs.claude}/bin/claude";
+      replacement_strategy = cfg.replacementStrategy;
+      replacement = cfg.replacement;
       build_id = builtins.hashString "sha256" (
         lib.makeBinPath build_tools + lib.optionalString pkgs.stdenv.isDarwin (toString pkgs.libiconv)
       );
@@ -84,6 +86,19 @@ in
       default = "${config.xdg.stateHome}/savior";
       description = "Private writable development builds, receipts, and setup logs.";
     };
+    replacementStrategy = lib.mkOption {
+      type = lib.types.enum [
+        "omit"
+        "fixed_phrase"
+      ];
+      default = "omit";
+      description = "Default replacement strategy passed to Savior unless overridden in the environment.";
+    };
+    replacement = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional custom replacement phrase when replacementStrategy is fixed_phrase.";
+    };
     package = lib.mkOption {
       type = lib.types.package;
       readOnly = true;
@@ -93,6 +108,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !(cfg.replacementStrategy == "omit" && cfg.replacement != null);
+        message = "programs.savior.replacement cannot be set when programs.savior.replacementStrategy is omit.";
+      }
+    ];
     home.packages = [ package ];
     home.activation.refreshSavior = lib.hm.dag.entryAfter [ "writeBoundary" "linkGeneration" ] ''
       if ! run ${package}/bin/savior refresh; then

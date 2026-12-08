@@ -10,6 +10,12 @@ The module defaults to enabled when `programs.claude.enable` is enabled.
 `programs.savior.repository` selects the upstream Git repository; refreshes track
 its `main` branch. This explicitly trusts source code from that branch to run
 under the current user during setup.
+`programs.savior.replacementStrategy` defaults to `omit` (passing
+`SAVIOR_REPLACEMENT_STRATEGY=omit` on launch so detected spans are removed rather
+than replaced with upstream's demonstration phrase); set it to `fixed_phrase`
+with `programs.savior.replacement` for a custom phrase. Explicit
+`SAVIOR_REPLACEMENT_STRATEGY` or `SAVIOR_REPLACEMENT` environment variables
+override the module defaults.
 
 ## Activation
 

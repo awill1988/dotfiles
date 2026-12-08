@@ -9,6 +9,8 @@ assert contract["enabled"]
 assert set(contract["activation"]["after"]) == {"writeBoundary", "linkGeneration"}
 assert f'run {contract["package"]}/bin/savior refresh' in contract["activation"]["data"]
 assert contract["state_dir"].startswith(contract["home_dir"] + "/")
+assert contract["replacement_strategy"] == "omit"
+assert contract["replacement"] is None
 
 claude = Path(contract["claude"]).read_text()
 execution = next(line.strip() for line in claude.splitlines() if "exec " in line and "profile-router" in line)

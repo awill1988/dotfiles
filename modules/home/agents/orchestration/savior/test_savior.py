@@ -25,6 +25,7 @@ class InstallationTests(unittest.TestCase):
         self.revision = self.commit("initial")
         self.settings = {"state_dir": str(self.root / "state"),
                          "repository": str(self.repository), "claude": "/fixture/claude",
+                         "replacement_strategy": "omit", "replacement": None,
                          "build_id": "a" * 64}
         self.application = Savior(self.settings)
         self.calls = []
@@ -161,7 +162,30 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/fixture/secondary")
         self.assertEqual(env["DEVELOPER_PROFILE"], "work")
         self.assertEqual(env["SAVIOR_REPLACEMENT"], "synthetic replacement")
+        self.assertNotIn("SAVIOR_REPLACEMENT_STRATEGY", env)
         self.assertNotIn("SAVIOR_RUNTIME_DIR", env)
+
+    def test_launch_applies_configured_replacement_defaults(self):
+        self.refresh()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SAVIOR_REPLACEMENT_STRATEGY", None)
+            os.environ.pop("SAVIOR_REPLACEMENT", None)
+            with patch("savior.os.execve") as execute:
+                self.application.launch(["-p", "synthetic"])
+        _, _, env = execute.call_args.args
+        self.assertEqual(env["SAVIOR_REPLACEMENT_STRATEGY"], "omit")
+        self.assertNotIn("SAVIOR_REPLACEMENT", env)
+
+        self.settings["replacement_strategy"] = "fixed_phrase"
+        self.settings["replacement"] = "please"
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SAVIOR_REPLACEMENT_STRATEGY", None)
+            os.environ.pop("SAVIOR_REPLACEMENT", None)
+            with patch("savior.os.execve") as execute:
+                self.application.launch(["-p", "synthetic"])
+        _, _, env = execute.call_args.args
+        self.assertEqual(env["SAVIOR_REPLACEMENT_STRATEGY"], "fixed_phrase")
+        self.assertEqual(env["SAVIOR_REPLACEMENT"], "please")
 
     def test_missing_or_incompatible_build_never_launches(self):
         with patch("savior.os.execve") as execute:
