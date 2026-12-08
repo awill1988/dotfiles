@@ -60,7 +60,7 @@ sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
 
 ## Development Workflow
 
-- Format: `nix fmt` runs nixpkgs-fmt across Nix files
+- Format: `nix fmt` runs `nixfmt-rfc-style` across git-tracked `*.nix` files (`git ls-files '*.nix'`); use `nix fmt -- --check` for read-only verification. Stage new `.nix` files with `git add` first so `nix fmt` and `nix flake check` include them. Avoid invoking bare `nixfmt` without explicit file paths (it blocks reading `stdin`), and redirect `</dev/null` in non-interactive runs
 - Validate: `nix flake check` before pushing
 - Test: after building a home profile, run `./result/activate` and confirm no errors; for darwin, ensure `darwin-rebuild switch` completes cleanly
 

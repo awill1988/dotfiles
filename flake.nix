@@ -410,8 +410,53 @@
           pkgs = import inputs.nixpkgs { inherit system; };
         in
         pkgs.writeShellScriptBin "nixfmt" ''
-          if [ $# -eq 0 ]; then
-            exec ${pkgs.nixfmt-rfc-style}/bin/nixfmt $(${pkgs.git}/bin/git ls-files '*.nix')
+          has_files=false
+          skip_default_files=false
+          expect_val=false
+          after_dd=false
+
+          for arg in "$@"; do
+            if [ "$expect_val" = true ]; then
+              expect_val=false
+              continue
+            fi
+            if [ "$after_dd" = true ]; then
+              has_files=true
+              break
+            fi
+            case "$arg" in
+              --)
+                after_dd=true
+                ;;
+              -\?|--help|-V|--version|--numeric-version|-f|--filename|--filename=*)
+                skip_default_files=true
+                if [ "$arg" = "-f" ] || [ "$arg" = "--filename" ]; then
+                  expect_val=true
+                fi
+                ;;
+              -w|--width|--indent)
+                expect_val=true
+                ;;
+              -w*|--width=*|--indent=*)
+                ;;
+              -)
+                has_files=true
+                ;;
+              -*)
+                ;;
+              *)
+                has_files=true
+                break
+                ;;
+            esac
+          done
+
+          if [ "$has_files" = false ] && [ "$skip_default_files" = false ]; then
+            mapfile -t files < <(${pkgs.git}/bin/git ls-files '*.nix')
+            if [ "''${#files[@]}" -eq 0 ]; then
+              exit 0
+            fi
+            exec ${pkgs.nixfmt-rfc-style}/bin/nixfmt "$@" "''${files[@]}"
           else
             exec ${pkgs.nixfmt-rfc-style}/bin/nixfmt "$@"
           fi
