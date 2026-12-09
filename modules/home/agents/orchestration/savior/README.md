@@ -33,18 +33,31 @@ them; `path:.` can be used to evaluate an unstaged working tree.
 ```sh
 savior refresh
 savior status
+savior doctor
 claude-secondary
 ```
 
-Before activation, run `nix run .#savior -- refresh` or
-`nix run .#savior -- status` from this repository on either supported platform.
+Before activation, run `nix run .#savior -- refresh`,
+`nix run .#savior -- status`, or `nix run .#savior -- doctor` from this
+repository on either supported platform.
 
 `refresh` resolves the current `main` commit, fetches that exact revision into a
 private checkout, installs locked Node dependencies, builds native components,
-downloads checksum-verified model files, and runs upstream `npm run verify`.
-Client compatibility and the local detector's `doctor` check must also pass
-before the `current` symlink changes. Repeated activation of an unchanged commit
-and toolchain reruns the readiness checks without rebuilding.
+downloads checksum-verified model files, runs upstream `npm run verify`, and
+stages the release binaries (`savior`, `savior-review`, `savior-network`)
+directly inside the checkout so `build-cache` eviction cannot break installed
+builds. Client compatibility, runtime binary presence, and the local detector's
+`doctor` check must pass before the `current` symlink changes. Repeated
+activation of an unchanged commit and toolchain reruns the readiness checks
+without rebuilding unless staged binaries are missing.
+
+`savior doctor` reruns those offline qualification checks against `current` and
+prints a JSON readiness summary. If a prompt submission is dropped with
+`local replacement failed; check savior doctor and resubmit` while
+`savior doctor` reports `"status": "ready"`, the draft triggered a
+protected-span abstention (`protected_span_detected`): a flagged word
+overlapped quoted text, `ALL_CAPS`, identifiers, a `>` blockquote, or a 4-space
+indented block. Edit or separate the overlapping literal and resubmit.
 
 Setup may access the network. Launching an installed build does not refresh it
 or download model files. Ordinary launches recheck client compatibility and local

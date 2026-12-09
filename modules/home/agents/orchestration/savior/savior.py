@@ -12,6 +12,9 @@ import tempfile
 
 
 class Savior:
+    RUNTIME_BINARIES = ("savior", "savior-review")
+    OPTIONAL_BINARIES = ("savior-network",)
+
     def __init__(self, settings):
         self.settings = settings
         self.state = Path(settings["state_dir"]).resolve()
@@ -39,7 +42,43 @@ class Savior:
                 env["SAVIOR_REPLACEMENT"] = marker
         return env
 
+    def has_runtime_binaries(self, checkout):
+        target = checkout / "target"
+        return (not target.is_symlink() and
+                all((target / "release" / name).is_file() and
+                    os.access(target / "release" / name, os.X_OK)
+                    for name in self.RUNTIME_BINARIES))
+
+    def stage_binaries(self, checkout, build_cache):
+        target = checkout / "target"
+        if target.is_symlink():
+            target.unlink()
+        release = target / "release"
+        release.mkdir(parents=True, exist_ok=True)
+        for name in (*self.RUNTIME_BINARIES, *self.OPTIONAL_BINARIES):
+            source = build_cache / "release" / name
+            if source.is_file():
+                shutil.copy2(source, release / name)
+
+    def seed_models(self, previous, checkout):
+        if previous is None:
+            return
+        source_root = previous / ".cache/models"
+        if not source_root.is_dir():
+            return
+        for source in source_root.rglob("*"):
+            if not source.is_file() or source.is_symlink() or source.name.endswith(".partial"):
+                continue
+            destination = checkout / ".cache/models" / source.relative_to(source_root)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(source, destination)
+            except OSError:
+                shutil.copy2(source, destination)
+
     def qualify(self, checkout, env, output):
+        if not self.has_runtime_binaries(checkout):
+            raise ValueError("missing runtime binaries")
         env = self.apply_replacement_defaults(env)
         env = dict(env, SAVIOR_MODEL_DIR=str(checkout / ".cache/models/mudes-en-base"),
                    SAVIOR_CLAUDE_BINARY=self.settings["claude"])
@@ -76,12 +115,14 @@ class Savior:
             raise ValueError("invalid main revision")
         with (self.state / "refresh.log").open("w") as output:
             try:
-                checkout, receipt = self.current()
+                previous, receipt = self.current()
             except (OSError, ValueError, KeyError):
-                checkout, receipt = None, {}
-            if (receipt.get("revision") == revision and
-                    receipt.get("build_id") == self.settings["build_id"]):
-                self.qualify(checkout, env, output)
+                previous, receipt = None, {}
+            if (previous is not None and
+                    receipt.get("revision") == revision and
+                    receipt.get("build_id") == self.settings["build_id"] and
+                    self.has_runtime_binaries(previous)):
+                self.qualify(previous, env, output)
                 print(f"savior: current {revision}")
                 return
             builds = self.state / "builds"
@@ -100,9 +141,11 @@ class Savior:
                     excludes.write("\n/target\n")
                 self.run(["npm", "ci", "--no-audit", "--no-fund"], checkout, env, output)
                 self.run(["npm", "run", "build"], checkout, env, output)
+                self.seed_models(previous, checkout)
                 self.run(["npm", "run", "model:fetch"], checkout, env, output)
                 verification_env = dict(env, SAVIOR_MODEL_DIR=str(checkout / ".cache/models/mudes-en-base"))
                 self.run(["npm", "run", "verify"], checkout, verification_env, output)
+                self.stage_binaries(checkout, build_cache)
                 self.qualify(checkout, env, output)
                 receipt = {"revision": revision, "repository": self.settings["repository"],
                            "build_id": self.settings["build_id"], "verification": 1}
@@ -116,6 +159,24 @@ class Savior:
                 shutil.rmtree(checkout)
                 raise
         print(f"savior: installed {revision}")
+
+    def doctor(self):
+        checkout, receipt = self.current()
+        env = self.setup_environment()
+        for key in ("SAVIOR_REPLACEMENT_STRATEGY", "SAVIOR_REPLACEMENT"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        with open(os.devnull, "w") as output:
+            self.qualify(checkout, env, output)
+        effective = self.apply_replacement_defaults(os.environ)
+        return dict(
+            status="ready",
+            revision=receipt["revision"],
+            repository=receipt["repository"],
+            build_id=receipt["build_id"],
+            checkout=str(checkout),
+            replacement_strategy=effective.get("SAVIOR_REPLACEMENT_STRATEGY", "fixed_phrase"),
+        )
 
     def launch(self, args):
         # Theme settings are prepended by the existing Claude wrapper.
@@ -150,10 +211,12 @@ def main():
     elif command == "status" and not args:
         checkout, receipt = application.current()
         print(json.dumps(dict(receipt, checkout=str(checkout))))
+    elif command == "doctor" and not args:
+        print(json.dumps(application.doctor()))
     elif command == "launch":
         application.launch(args)
     else:
-        print("savior refresh | status | launch [claude arguments]")
+        print("savior refresh | status | doctor | launch [claude arguments]")
         return 0 if command in ("help", "--help") else 2
     return 0
 

@@ -103,7 +103,7 @@ in
       type = lib.types.package;
       readOnly = true;
       default = package;
-      description = "Savior refresh, status, and Claude launcher command.";
+      description = "Savior refresh, status, doctor, and Claude launcher command.";
     };
   };
 

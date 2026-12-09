@@ -3,12 +3,14 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from savior import Savior
+from savior import Savior, main
 
 
 class InstallationTests(unittest.TestCase):
@@ -54,6 +56,12 @@ class InstallationTests(unittest.TestCase):
         if args == ["npm", "run", "build"]:
             (directory / "native").mkdir()
             (directory / "native/checkout").write_text(str(directory))
+            release = directory / "target/release"
+            release.mkdir(parents=True, exist_ok=True)
+            for binary in ("savior", "savior-review", "savior-network"):
+                executable = release / binary
+                executable.write_text("#!/bin/sh\n")
+                executable.chmod(0o755)
 
     def refresh(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -86,6 +94,7 @@ class InstallationTests(unittest.TestCase):
             text=True).splitlines()
         self.assertNotIn("target", files)
         self.assertTrue((checkout / "target").is_dir())
+        self.assertFalse((checkout / "target").is_symlink())
 
     def test_failed_initial_setup_never_publishes(self):
         self.failure = ["npm", "run", "verify"]
@@ -205,6 +214,64 @@ class InstallationTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.application.launch(args)
                 self.assertEqual(execute.call_args.args[1], [self.settings["claude"], *args])
+
+    def test_published_checkout_survives_build_cache_eviction(self):
+        self.refresh()
+        checkout = self.application.current()[0]
+        shutil.rmtree(self.application.state / "build-cache")
+        report = self.application.doctor()
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["checkout"], str(checkout))
+        self.assertEqual(report["replacement_strategy"], "omit")
+        self.assertTrue((checkout / "target/release/savior-review").is_file())
+
+    def test_missing_runtime_binaries_trigger_rebuild_on_same_revision(self):
+        self.refresh()
+        first = self.application.current()[0]
+        (first / "target/release/savior-review").unlink()
+        with self.assertRaises(ValueError):
+            self.application.doctor()
+        self.refresh()
+        rebuilt = self.application.current()[0]
+        self.assertNotEqual(rebuilt, first)
+        self.assertEqual(self.application.doctor()["status"], "ready")
+
+    def test_cli_doctor_reports_readiness(self):
+        self.refresh()
+        settings_path = self.root / "settings.json"
+        settings_path.write_text(json.dumps(self.settings))
+        stdout = io.StringIO()
+        with patch("savior.Savior", return_value=self.application):
+            with patch.object(sys, "argv", ["savior.py", str(settings_path), "doctor"]):
+                with contextlib.redirect_stdout(stdout):
+                    self.assertEqual(main(), 0)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["revision"], self.revision)
+
+    def test_refresh_seeds_existing_model_cache_before_fetch(self):
+        self.refresh()
+        first = self.application.current()[0]
+        artifact = first / ".cache/models/mudes-en-base/pytorch_model.bin"
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text("verified-weights")
+        partial = first / ".cache/models/mudes-en-base/vocab.txt.partial"
+        partial.write_text("incomplete")
+        self.commit("next")
+        observed_before_fetch = []
+        original_fixture = self.application.run
+
+        def check_seeded(args, directory, env, output):
+            if args == ["npm", "run", "model:fetch"]:
+                observed_before_fetch.append((
+                    (directory / ".cache/models/mudes-en-base/pytorch_model.bin").read_text(),
+                    (directory / ".cache/models/mudes-en-base/vocab.txt.partial").exists(),
+                ))
+            return original_fixture(args, directory, env, output)
+
+        self.application.run = check_seeded
+        self.refresh()
+        self.assertEqual(observed_before_fetch, [("verified-weights", False)])
 
 
 if __name__ == "__main__":
