@@ -31,4 +31,22 @@
     };
   rustup = import ./rustup.nix;
   worktrunk = import ./worktrunk.nix;
+  python-mcp = final: prev: {
+    pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+      (python-final: python-prev: {
+        mcp = python-prev.mcp.overridePythonAttrs (old: {
+          # mcp 1.15.0 stdio_client only catches anyio.ClosedResourceError;
+          # on darwin, anyio's asyncio StreamWriterWrapper.send() lets
+          # ConnectionResetError/BrokenPipeError escape the TaskGroup when the
+          # child exits before drain() completes (e.g. test_stdio_client_bad_path).
+          postPatch = (old.postPatch or "") + ''
+            substituteInPlace src/mcp/client/stdio/__init__.py \
+              --replace-fail \
+                "except anyio.ClosedResourceError:" \
+                "except (anyio.ClosedResourceError, BrokenPipeError, ConnectionResetError):"
+          '';
+        });
+      })
+    ];
+  };
 }
