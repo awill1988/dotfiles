@@ -175,6 +175,60 @@ in
           autoload -Uz add-zsh-hook
           add-zsh-hook precmd _check_active_theme
 
+          _sync_aws_profile_for_cwd() {
+            local cwd="''${PWD:A}"
+            local target_scope="${if primaryProfile != null then primaryProfile.name else "personal"}"
+            local target_config="${config.xdg.configHome}/aws/config"
+            local target_profile="${
+              if primaryProfile != null && primaryProfile.aws.profile != null then
+                primaryProfile.aws.profile
+              else
+                ""
+            }"
+            local target_region="${
+              if primaryProfile != null && primaryProfile.aws.region != null then
+                primaryProfile.aws.region
+              else
+                ""
+            }"
+
+            ${concatMapStringsSep "\n" (p: ''
+              ${concatMapStringsSep "\n" (prefix: ''
+                if [[ "$cwd" == "${builtins.replaceStrings [ "~" ] [ "$HOME" ] prefix}" || "$cwd" == "${
+                  builtins.replaceStrings [ "~" ] [ "$HOME" ] prefix
+                }"/* ]]; then
+                  target_scope="${p.name}"
+                  ${optionalString (p.aws.configFile != null) ''
+                    target_config="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.aws.configFile}"
+                  ''}
+                  ${optionalString (p.aws.profile != null) ''
+                    target_profile="${p.aws.profile}"
+                  ''}
+                  ${optionalString (p.aws.region != null) ''
+                    target_region="${p.aws.region}"
+                  ''}
+                fi
+              '') p.pathPrefixes}
+            '') resolvedProfilesList}
+
+            export AWS_CONFIG_FILE="$target_config"
+            if [[ "''${_ACTIVE_AWS_SCOPE:-}" != "$target_scope" ]]; then
+              _ACTIVE_AWS_SCOPE="$target_scope"
+              if [[ -n "$target_profile" ]]; then
+                export AWS_PROFILE="$target_profile"
+              else
+                unset AWS_PROFILE
+              fi
+              if [[ -n "$target_region" ]]; then
+                export AWS_REGION="$target_region"
+              else
+                unset AWS_REGION
+              fi
+            fi
+          }
+          add-zsh-hook chpwd _sync_aws_profile_for_cwd
+          _sync_aws_profile_for_cwd
+
           if [ -t 0 ] && command -v ${pkgs.pass}/bin/pass >/dev/null 2>&1; then
             if [ -n "''${PASSWORD_STORE_DIR:-}" ] && [ ! -f "''${PASSWORD_STORE_DIR}/.gpg-id" ] && [ -n "''${KEY_ID:-}" ]; then
               mkdir -p "''${PASSWORD_STORE_DIR}"
