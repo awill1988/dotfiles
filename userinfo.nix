@@ -12,6 +12,7 @@
     aws = {
       region = "us-east-1";
       profile = "personal";
+      configFile = "~/.config/aws/config";
     };
     agents.code = "agy";
     agents.claude.mcpServers = {
@@ -59,6 +60,7 @@
       aws = {
         profile = "arro-staging";
         region = "us-west-2";
+        configFile = "~/projects/arro/.aws/config";
       };
       agents.code = "claude";
       agents.codex.enable = false;
@@ -124,11 +126,73 @@
             url = "https://mcp.customer.io/mcp";
           };
           grafana = {
-            command = "uvx";
-            args = [ "mcp-grafana" ];
+            command = "ava-mcp";
+            args = [
+              "exec"
+              "--perimeter"
+              "https://staff.arrofinance.io"
+              "--probe-path"
+              "/ops/grafana/api/health"
+              "--cookie-env"
+              "GRAFANA_EXTRA_HEADERS"
+              "--cookie-format"
+              "json-header"
+              "--unset-env"
+              "GRAFANA_SERVICE_ACCOUNT_TOKEN"
+              "--unset-env"
+              "GRAFANA_API_KEY"
+              "--unset-env"
+              "GRAFANA_USERNAME"
+              "--unset-env"
+              "GRAFANA_PASSWORD"
+              "--"
+              "uvx"
+              "mcp-grafana@2.2.0"
+              "-disable-write"
+              "-disable-admin"
+              "-disable-provisioning"
+              "-disable-annotations"
+              "-disable-incident"
+              "-disable-oncall"
+              "-disable-asserts"
+              "-disable-assistant"
+              "-disable-agento11y"
+              "-disable-api"
+              "-disable-config"
+              "-disable-plugin"
+              "-disable-snapshot"
+              "-disable-rendering"
+              "-disable-examples"
+              "-disable-cloudwatch"
+              "-disable-cloudlogging"
+              "-disable-elasticsearch"
+              "-disable-graphite"
+              "-disable-influxdb"
+              "-disable-quickwit"
+              "-disable-pyroscope"
+              "-disable-sql"
+            ];
             env = {
-              GRAFANA_URL = "https://grafana.monitoring.arrofinance.io";
-              GRAFANA_SERVICE_ACCOUNT_TOKEN = "\${GRAFANA_SERVICE_ACCOUNT_TOKEN}";
+              GRAFANA_URL = "https://staff.arrofinance.io/ops/grafana";
+              GRAFANA_USAGE_STATS = "disabled";
+              DO_NOT_TRACK = "1";
+            };
+          };
+          langfuse-staging = {
+            type = "http";
+            url = "https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=staging";
+            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --basic-file ~/.config/arro-observability/langfuse-staging.basic";
+          };
+          langfuse-production = {
+            type = "http";
+            url = "https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=production";
+            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --basic-file ~/.config/arro-observability/langfuse-production.basic";
+          };
+          temporal = {
+            command = "temporal-mcp-ssm";
+            env = {
+              AWS_PROFILE = "arro-observability";
+              AWS_REGION = "us-west-2";
             };
           };
           snowflake = {

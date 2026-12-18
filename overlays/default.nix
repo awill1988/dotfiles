@@ -30,6 +30,7 @@
       };
     };
   rustup = import ./rustup.nix;
+  temporal-mcp = import ./temporal-mcp.nix;
   worktrunk = import ./worktrunk.nix;
   python-mcp = final: prev: {
     pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [

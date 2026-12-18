@@ -70,6 +70,11 @@ let
         default = { };
         description = "HTTP headers for an HTTP or SSE MCP server";
       };
+      headersHelper = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Shell command that emits dynamic JSON HTTP headers for an HTTP or SSE MCP server";
+      };
       oauth = mkOption {
         type = types.nullOr mcp_oauth_type;
         default = null;
@@ -132,6 +137,11 @@ let
         type = types.nullOr types.str;
         default = null;
         description = "AWS IAM Role ARN";
+      };
+      configFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Path to AWS config file (sets AWS_CONFIG_FILE when this profile is active)";
       };
     };
 

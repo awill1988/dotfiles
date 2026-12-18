@@ -222,7 +222,7 @@ let
           pkgs.aws-vault
         ]
       }:$PATH"
-      export AWS_CONFIG_FILE="''${AWS_CONFIG_FILE:-${config.xdg.configHome}/aws/config}"
+      export AWS_CONFIG_FILE="''${AWS_CONFIG_FILE:-${config.home.homeDirectory}/projects/arro/.aws/config}"
       export AWS_SHARED_CREDENTIALS_FILE="''${AWS_SHARED_CREDENTIALS_FILE:-${config.xdg.configHome}/aws/credentials}"
       export AWS_SSO_SESSION_CACHE_DIR="''${AWS_SSO_SESSION_CACHE_DIR:-${config.xdg.cacheHome}/aws/sso/cache}"
       export AWS_PROFILE="''${AWS_PROFILE:-arro-production}"
@@ -231,6 +231,53 @@ let
     '';
     executable = true;
     destination = "/bin/contextforge-postgres-mcp";
+  };
+
+  ava_mcp_py = pkgs.writeText "ava-mcp.py" (builtins.readFile ./scripts/ava_mcp.py);
+
+  ava_mcp = pkgs.writeTextFile {
+    name = "ava-mcp";
+    text = ''
+      #!${pkgs.bash}/bin/bash
+      set -euo pipefail
+      export PATH="${
+        lib.makeBinPath [
+          pkgs.python3
+          pkgs.uv
+        ]
+      }:$PATH"
+      exec ${pkgs.python3}/bin/python3 "${ava_mcp_py}" "$@"
+    '';
+    executable = true;
+    destination = "/bin/ava-mcp";
+  };
+
+  temporal_mcp_ssm_py = pkgs.writeText "temporal-mcp-ssm.py" (
+    builtins.readFile ./scripts/temporal_mcp_ssm.py
+  );
+
+  temporal_mcp_ssm = pkgs.writeTextFile {
+    name = "temporal-mcp-ssm";
+    text = ''
+      #!${pkgs.bash}/bin/bash
+      set -euo pipefail
+      export PATH="${
+        lib.makeBinPath [
+          pkgs.awscli2
+          pkgs.ssm-session-manager-plugin
+          pkgs.temporal-mcp
+          pkgs.python3
+        ]
+      }:$PATH"
+      export AWS_CONFIG_FILE="''${TEMPORAL_AWS_CONFIG_FILE:-${config.home.homeDirectory}/projects/arro/.aws/config}"
+      export AWS_SHARED_CREDENTIALS_FILE="''${AWS_SHARED_CREDENTIALS_FILE:-${config.xdg.configHome}/aws/credentials}"
+      export AWS_SSO_SESSION_CACHE_DIR="''${AWS_SSO_SESSION_CACHE_DIR:-${config.xdg.cacheHome}/aws/sso/cache}"
+      export AWS_PROFILE="''${TEMPORAL_AWS_PROFILE:-arro-observability}"
+      export AWS_REGION="''${TEMPORAL_AWS_REGION:-us-west-2}"
+      exec ${pkgs.python3}/bin/python3 "${temporal_mcp_ssm_py}" "$@"
+    '';
+    executable = true;
+    destination = "/bin/temporal-mcp-ssm";
   };
 
   windows_dev_mcp_ps1 = pkgs.writeText "windows-dev-mcp.ps1" (
@@ -314,6 +361,8 @@ let
             pkgs.pkg-config
             pkgs.drawio-mcp
             pkgs.fivetran-mcp-server
+            ava_mcp
+            temporal_mcp_ssm
             postgres_mcp
             windows_dev_mcp
           ])
@@ -511,6 +560,8 @@ in
     home.packages = [
       client_wrapper
       sync_script
+      ava_mcp
+      temporal_mcp_ssm
       postgres_mcp
       windows_dev_mcp
     ];

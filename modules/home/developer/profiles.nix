@@ -80,6 +80,9 @@ let
       // optionalAttrs (server.headers != { }) {
         inherit (server) headers;
       }
+      // optionalAttrs (server.headersHelper != null) {
+        inherit (server) headersHelper;
+      }
       // optionalAttrs (cleanOauth != { }) {
         oauth = cleanOauth;
       }
@@ -104,7 +107,10 @@ let
       validStdio =
         !hasCommand
         || (
-          (server.type == null || server.type == "stdio") && server.headers == { } && server.oauth == null
+          (server.type == null || server.type == "stdio")
+          && server.headers == { }
+          && server.headersHelper == null
+          && server.oauth == null
         );
       validHttp =
         !hasUrl
@@ -530,6 +536,10 @@ let
               ''
           }
 
+          ${optionalString (p.aws.configFile != null) ''
+            AWS_CONFIG_FILE="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.aws.configFile}"
+            export AWS_CONFIG_FILE
+          ''}
           ${optionalString (p.aws.profile != null) ''
             AWS_PROFILE="${p.aws.profile}"
             export AWS_PROFILE
@@ -610,6 +620,9 @@ let
           echo "DEVELOPER_PROFILE=$DEVELOPER_PROFILE"
           echo "CODE_AGENT=''${CODE_AGENT:-}"
           echo "DRIVE_ACCOUNT=''${DRIVE_ACCOUNT:-}"
+          echo "AWS_CONFIG_FILE=''${AWS_CONFIG_FILE:-}"
+          echo "AWS_PROFILE=''${AWS_PROFILE:-}"
+          echo "AWS_REGION=''${AWS_REGION:-}"
           echo "CLAUDE_CONFIG_DIR=''${CLAUDE_CONFIG_DIR:-}"
           echo "CODEX_CONFIG_DIR=''${CODEX_CONFIG_DIR:-}"
           echo "AGY_CONFIG_DIR=''${AGY_CONFIG_DIR:-}"

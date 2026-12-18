@@ -1,18 +1,17 @@
 # Grafana MCP for Claude
 
-This guide configures the Grafana MCP server for Claude sessions without Nix.
+This guide configures the Grafana MCP server for Claude sessions. On Nix-managed machines, `ava-mcp` authenticates against the AWS Verified Access perimeter at `https://staff.arrofinance.io/ops/grafana` using your Google Workspace session cookie (run `ava-mcp login` / `ava-mcp status`), so neither VPN nor a shared Grafana token is required.
 
 ## Required Access
 
-- VPN access to the monitoring network
+- Google Workspace sign-in via AWS Verified Access (`ava-mcp login`) — or VPN access + a Grafana service account token for non-Nix manual setups
 - Claude Code installed and authenticated
 - `uv` installed, which provides `uvx`
-- A Grafana service account token from 1Password
 
 The Grafana endpoint is:
 
 ```bash
-export GRAFANA_URL="https://grafana.monitoring.arrofinance.io"
+export GRAFANA_URL="https://staff.arrofinance.io/ops/grafana"
 ```
 
 Store the service account token in your shell for the current terminal:
@@ -59,7 +58,7 @@ Common failures:
 
 - `could not resolve host`, timeout, or TLS connection failure: VPN or DNS is not connected to the monitoring network.
 - `401` or `403`: the token is missing, expired, copied incorrectly, or lacks Grafana permissions.
-- `404`: confirm `GRAFANA_URL` has no trailing path and is exactly `https://grafana.monitoring.arrofinance.io`.
+- `404`: confirm `GRAFANA_URL` has no trailing slash and is exactly `https://staff.arrofinance.io/ops/grafana`.
 
 Optional readable check with `jq`:
 
@@ -107,7 +106,7 @@ If the `claude mcp add` command is unavailable, add this entry to the `mcpServer
       "command": "uvx",
       "args": ["mcp-grafana"],
       "env": {
-        "GRAFANA_URL": "https://grafana.monitoring.arrofinance.io",
+        "GRAFANA_URL": "https://staff.arrofinance.io/ops/grafana",
         "GRAFANA_SERVICE_ACCOUNT_TOKEN": "<token from 1Password>"
       }
     }
