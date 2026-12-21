@@ -1,23 +1,23 @@
 final: prev:
 let
-  version = "2.1.322";
+  version = "2.1.353";
 
   platform_info = {
     aarch64-darwin = {
       artifact = "claude-darwin-arm64.tar.gz";
-      hash = "sha256-D/OJ8aMT9Qd4wkcsL4WILKgsEBVjmMaM/DwzIARpRkY=";
+      hash = "sha256-jiGZLz0/nD5+42l97WKcXMeUtuypBloWKlTngCDg9TQ=";
     };
     x86_64-darwin = {
       artifact = "claude-darwin-x64.tar.gz";
-      hash = "sha256-enKRxa4ByPjpHcJjbaQ/kFvTy1KxFwIphQ+D8/7xlOE=";
+      hash = "sha256-iFIM4RKKaWXCZAQsCxprr/QUXaU/F6E+k4lb6oFshRA=";
     };
     x86_64-linux = {
       artifact = "claude-linux-x64.tar.gz";
-      hash = "sha256-PSvFrlTU1M1jUQ6fzKW21I0rGIBnCN+Mj2kapIbF3Kg=";
+      hash = "sha256-W5xILtryQmqSO/4MGqVPV0LBu/fJEMrfIwV0rjhBytQ=";
     };
     aarch64-linux = {
       artifact = "claude-linux-arm64.tar.gz";
-      hash = "sha256-ZcGtNegE70Y/NFhdDAgK/Uvy6QGMe60fKe+4306cN1A=";
+      hash = "sha256-FF69R1ulW3sg3zJvHxwYRfLIs9g+DOicwFE4lJEiNsQ=";
     };
   };
 
@@ -83,12 +83,21 @@ in
         --set CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL 1 \
         --set CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE 0 \
         --set CLAUDE_CODE_SEND_FEEDBACK 0 \
+        --set CLAUDE_CODE_DISABLE_AUTO_MEMORY 1 \
         --set CLAUDE_CODE_DISABLE_ORG_MEMORY 1 \
+        --set CLAUDE_CODE_ENHANCED_TELEMETRY_BETA 0 \
+        --set CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL 0 \
+        --set CLAUDE_CODE_BYOC_ENABLE_DATADOG 0 \
+        --set CLAUDE_CODE_SKIP_MCP_DEBUG_LOG_FILES 1 \
         --set BUN_ENABLE_CRASH_REPORTING 0 \
         --set OTEL_SDK_DISABLED true \
         --set OTEL_TRACES_EXPORTER none \
         --set OTEL_METRICS_EXPORTER none \
         --set OTEL_LOGS_EXPORTER none \
+        --set OTEL_LOG_TOOL_DETAILS 0 \
+        --set OTEL_LOG_TOOL_NAMES 0 \
+        --set OTEL_LOG_SYSTEM_PROMPTS 0 \
+        --set OTEL_LOG_USER_PROMPTS 0 \
         --set DO_NOT_TRACK 1
     '';
 
