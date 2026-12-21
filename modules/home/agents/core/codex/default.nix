@@ -18,7 +18,10 @@ let
   default_rules = permsLib.toCodexRules baseline_permissions;
   codex_wrapper = pkgs.writeShellApplication {
     name = "codex";
-    runtimeInputs = with pkgs; [ coreutils ];
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+    ];
     text = ''
       run_codex() {
         active_config_dir="''${CODEX_HOME:-''${CODEX_CONFIG_DIR:-${codex_config_dir}}}"
@@ -52,6 +55,7 @@ let
         export OTEL_TRACES_EXPORTER=none
         export OTEL_METRICS_EXPORTER=none
         export OTEL_LOGS_EXPORTER=none
+        export OTEL_TRACES_SAMPLER=always_off
         export DO_NOT_TRACK=1
 
         theme="${config.home.sessionVariables.ACTIVE_THEME or ""}"
@@ -60,7 +64,38 @@ let
         fi
         case "$theme" in
           catppuccin-mocha|catppuccin-latte|gruvbox-dark|gruvbox-light|dracula|nord)
-            set -- -c "tui.theme=$theme" "$@"
+            config_file="$active_config_dir/config.toml"
+            if [[ -w "$config_file" && ! -L "$config_file" ]]; then
+              tmp_config="$(mktemp "$active_config_dir/.config.toml.XXXXXX")"
+              awk -v theme="$theme" '
+                BEGIN { in_tui = 0; replaced = 0; saw_tui = 0 }
+                /^\[/ {
+                  if (in_tui && !replaced) {
+                    printf "theme = \"%s\"\n", theme
+                    replaced = 1
+                  }
+                  in_tui = ($0 == "[tui]")
+                  if (in_tui) saw_tui = 1
+                  print
+                  next
+                }
+                in_tui && /^[[:space:]]*theme[[:space:]]*=/ {
+                  printf "theme = \"%s\"\n", theme
+                  replaced = 1
+                  next
+                }
+                { print }
+                END {
+                  if (in_tui && !replaced) {
+                    printf "theme = \"%s\"\n", theme
+                  } else if (!saw_tui && !replaced) {
+                    printf "\n[tui]\ntheme = \"%s\"\n", theme
+                  }
+                }
+              ' "$config_file" > "$tmp_config"
+              chmod 600 "$tmp_config"
+              mv "$tmp_config" "$config_file"
+            fi
             ;;
         esac
 
