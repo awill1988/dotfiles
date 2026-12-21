@@ -318,6 +318,14 @@
         drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
+        flake-audit =
+          let
+            pkgs = import inputs.nixpkgs { inherit system; };
+          in
+          pkgs.runCommand "flake-audit-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            python3 -m unittest discover -s ${./scripts/flake-audit} -p 'test_*.py' -v
+            touch "$out"
+          '';
       });
 
       homeManagerModules = {
@@ -477,6 +485,13 @@
               self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}.programs.savior.package
             else
               self.homeConfigurations.wsl-debian-personal.config.programs.savior.package;
+          flake-audit = pkgs.writeShellApplication {
+            name = "flake-audit";
+            runtimeInputs = [ pkgs.python3 ];
+            text = ''
+              exec python3 "${./scripts/flake-audit/flake_audit.py}" "$@"
+            '';
+          };
           inherit (pkgs)
             codex
             agy
