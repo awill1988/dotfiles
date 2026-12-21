@@ -290,6 +290,7 @@ let
             showSpinner = false;
             seasonalThemes = false;
           };
+          usageIndicators = [ "context" ];
           agentMode = "plan";
           colorScheme = "terminal";
           model = "Gemini 4 Carbon (Medium)";
