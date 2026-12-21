@@ -136,6 +136,7 @@ let
     in
     pkgs.writeText "claude-user-config-${profile.name}.json" (
       builtins.toJSON {
+        autoUpdates = false;
         mcpServers = filteredMcpServers;
       }
     );
@@ -194,6 +195,10 @@ let
               CLAUDE_CODE_DISABLE_AWAY_SUMMARY = "1";
               CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = "1";
               CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE = "0";
+              CLAUDE_CODE_ENHANCED_TELEMETRY_BETA = "0";
+              CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL = "0";
+              CLAUDE_CODE_BYOC_ENABLE_DATADOG = "0";
+              CLAUDE_CODE_SKIP_MCP_DEBUG_LOG_FILES = "1";
               BUN_ENABLE_CRASH_REPORTING = "0";
               ENABLE_LSP_TOOL = "1";
               CLAUDE_CODE_BASH_SANDBOX_SHOW_INDICATOR = "1";
@@ -203,10 +208,17 @@ let
               OTEL_TRACES_EXPORTER = "none";
               OTEL_METRICS_EXPORTER = "none";
               OTEL_LOGS_EXPORTER = "none";
+              OTEL_LOG_TOOL_DETAILS = "0";
+              OTEL_LOG_TOOL_NAMES = "0";
+              OTEL_LOG_SYSTEM_PROMPTS = "0";
+              OTEL_LOG_USER_PROMPTS = "0";
               DISABLE_TELEMETRY = "1";
               DISABLE_GROWTHBOOK = "1";
               DISABLE_ERROR_REPORTING = "1";
               DO_NOT_TRACK = "1";
+            }
+            // optionalAttrs profile.agents.claude.disableAutoMode {
+              CLAUDE_CODE_DISABLE_PROACTIVITY = "1";
             };
           autoUpdaterStatus = "disabled";
           axScreenReader = false;
@@ -866,7 +878,7 @@ in
           install -m 600 "${mkClaudeUserConfig p}" "$claude_dest_dir/.claude.json"
         else
           ${pkgs.jq}/bin/jq -s '
-            .[0] + {mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
+            .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
           ' "$claude_dest_dir/.claude.json" "${mkClaudeUserConfig p}" > "$claude_dest_dir/.claude.json.tmp"
           chmod 600 "$claude_dest_dir/.claude.json.tmp"
           mv "$claude_dest_dir/.claude.json.tmp" "$claude_dest_dir/.claude.json"
@@ -879,7 +891,7 @@ in
               install -m 600 "${mkClaudeUserConfig p}" "$primary_claude_base/.claude.json"
             else
               ${pkgs.jq}/bin/jq -s '
-                .[0] + {mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
+                .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
               ' "$primary_claude_base/.claude.json" "${mkClaudeUserConfig p}" > "$primary_claude_base/.claude.json.tmp"
               chmod 600 "$primary_claude_base/.claude.json.tmp"
               mv "$primary_claude_base/.claude.json.tmp" "$primary_claude_base/.claude.json"
