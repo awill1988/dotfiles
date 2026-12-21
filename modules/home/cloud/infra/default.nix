@@ -19,18 +19,12 @@ in
 
   config = mkIf cfg.enable {
     home.packages = with pkgs; [
-      cf2tf
       pkgs-unstable.opentofu
-      k9s
       lazydocker
-      steampipe
-      grpcurl
       sqlite
       mariadb.client
       postgresql
-      (snowflake-cli.overridePythonAttrs { doCheck = false; })
       jsonnet
-      qemu
       protobuf
       openssl
       onnxruntime

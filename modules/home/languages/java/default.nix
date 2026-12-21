@@ -13,16 +13,13 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable JDK, Gradle, jdtls, and kotlin language server.";
+      description = "Enable JDK runtime.";
     };
   };
 
   config = mkIf cfg.enable {
     home.packages = with pkgs; [
       jdk
-      gradle
-      jdt-language-server
-      kotlin-language-server
     ];
   };
 }
