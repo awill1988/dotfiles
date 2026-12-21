@@ -56,25 +56,12 @@ in
   homebrew.global.brewfile = true;
 
   homebrew.brews = [
-    "apktool"
-    "bundletool"
     "cocoapods"
-    "eas-cli"
-    "fastlane"
-    "imessage-exporter"
-    "jadx"
-    "ldns"
-    "node"
     "periphery"
-    "picotool"
     "pinentry-mac"
-    "worktrunk"
-    "xcsift"
   ];
 
   homebrew.casks = [
-    "android-studio"
-    "dbeaver-community"
     "inkscape"
     "macfuse"
     "qgis"
