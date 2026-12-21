@@ -47,11 +47,6 @@ in
       enableZshIntegration = true;
     };
 
-    programs.htop = {
-      enable = true;
-      settings.show_program_path = true;
-    };
-
     home.packages = with pkgs; [
       # unix & navigation tooling
       bash-completion
@@ -60,7 +55,6 @@ in
       findutils
       fd
       ripgrep
-      renameutils
       tree
       rsync
       xdg-utils
@@ -70,7 +64,6 @@ in
       wget
       curl
       socat
-      mqttx-cli
 
       # build & execution helpers
       vim
@@ -83,7 +76,6 @@ in
       # media & rendering
       ffmpeg
       imagemagick
-      midicsv
       poppler-utils
 
       # nix tools

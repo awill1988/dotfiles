@@ -20,7 +20,7 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable Elixir / Erlang OTP runtime and elixir-ls.";
+      description = "Enable Elixir / Erlang OTP runtime.";
     };
   };
 
@@ -28,7 +28,6 @@ in
     home.packages = with pkgs; [
       beam.packages.erlang_28.elixir_1_19
       erlang_28
-      beam.packages.erlang_28."elixir-ls"
       install-elixir-escripts
     ];
   };

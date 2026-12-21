@@ -18,9 +18,11 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.packages = with pkgs; [
-      yubikey-manager
-      pcsclite
-    ];
+    home.packages =
+      with pkgs;
+      [
+        yubikey-manager
+      ]
+      ++ optionals pkgs.stdenv.isLinux [ pcsclite ];
   };
 }

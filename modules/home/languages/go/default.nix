@@ -13,14 +13,13 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable Go language toolchain and gopls.";
+      description = "Enable Go language toolchain.";
     };
   };
 
   config = mkIf cfg.enable {
     home.packages = with pkgs; [
       go_1_25
-      gopls
     ];
   };
 }

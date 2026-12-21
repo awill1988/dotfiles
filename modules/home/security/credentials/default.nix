@@ -25,8 +25,6 @@ in
 
     home.packages = with pkgs; [
       pass
-      sops
-      xkcdpass
       gpgme
     ];
   };

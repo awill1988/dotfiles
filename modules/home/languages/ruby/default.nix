@@ -13,16 +13,13 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable Ruby, rbenv, solargraph, and jekyll.";
+      description = "Enable Ruby runtime.";
     };
   };
 
   config = mkIf cfg.enable {
     home.packages = with pkgs; [
-      rbenv
       ruby
-      jekyll
-      rubyPackages.solargraph
     ];
   };
 }

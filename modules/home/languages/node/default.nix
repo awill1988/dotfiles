@@ -27,7 +27,7 @@ in
     };
     installBun = mkOption {
       type = types.bool;
-      default = true;
+      default = false;
       description = "Whether to install bun alongside Node.js.";
     };
     xdg.enable = mkOption {

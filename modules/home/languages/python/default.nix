@@ -13,7 +13,7 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable Python environment, pyright, uv, and poetry.";
+      description = "Enable Python environment, uv, and poetry.";
     };
   };
 
@@ -47,7 +47,6 @@ in
       ))
       uv
       poetry
-      pyright
     ];
   };
 }
