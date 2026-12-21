@@ -2,25 +2,25 @@ final: prev:
 let
   inherit (prev) lib;
 
-  version = "1.5.5";
+  version = "1.6.1";
   base_url = "https://github.com/google-antigravity/antigravity-cli/releases/download/${version}";
 
   platform_info = {
     aarch64-darwin = {
       url = "${base_url}/agy_cli_mac_arm64.tar.gz";
-      hash = "sha256-4Hn1umnVSEQwMdTZpmqZj+J4HG7pOAqbxulWW6fQk7c=";
+      hash = "sha256-kwi79gamUah7zjqlVMKarU9OP3zsOvDBsQmadEbfzK8=";
     };
     x86_64-darwin = {
       url = "${base_url}/agy_cli_mac_x64.tar.gz";
-      hash = "sha256-jELFzpTXStJVHrwtVQDmzWoEQ/ZfhQHaxfQZk3rTMCE=";
+      hash = "sha256-CcRYr/1zvOUvsTNr2UeVQB36+iyNutsXbOSN+JBytaI=";
     };
     x86_64-linux = {
       url = "${base_url}/agy_cli_linux_x64.tar.gz";
-      hash = "sha256-v+LCXt6t2YwpQkF8mXLuDh+qPwr9yQcR6E1fOmM7UHg=";
+      hash = "sha256-dz1+a9zUjV1SLgn/oQC1bTJHqV1XD0Gtcv5M5N0vljs=";
     };
     aarch64-linux = {
       url = "${base_url}/agy_cli_linux_arm64.tar.gz";
-      hash = "sha256-9vr/e0etLZpg68qdd0I5oc0j5TqMptgSwelYOQncplU=";
+      hash = "sha256-ylB1redWA1wRHE56lDh+KKpR0H4uun883r1EoBrolao=";
     };
   };
 
