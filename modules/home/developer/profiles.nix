@@ -8,14 +8,241 @@ with lib;
 let
   permsLib = import ../../developer/permissions.nix { inherit lib; };
   cfg = config.developer;
-  baseline = cfg.baseline // {
-    agents = cfg.baseline.agents // {
-      codex = cfg.baseline.agents.codex // {
-        enable =
-          if cfg.baseline.agents.codex.enable == null then true else cfg.baseline.agents.codex.enable;
+
+  pickNonNull = lhs: rhs: if rhs != null then rhs else lhs;
+
+  mergeEnvPrefixMaps =
+    lhs: rhs:
+    lib.zipAttrsWith (_: vals: lib.unique (lib.concatLists vals)) [
+      lhs
+      rhs
+    ];
+
+  # Seed root defaults once before layering baseline -> inherited profile -> profile -> hostOverride
+  seedProfileDefaults = {
+    identity = {
+      fullName = null;
+      email = null;
+      github = null;
+      signingKey = null;
+      signingFormat = null;
+    };
+    aws = {
+      profile = null;
+      region = null;
+      roleArn = null;
+      configFile = null;
+    };
+    drive = {
+      account = null;
+    };
+    git = {
+      extraConfig = { };
+    };
+    env = { };
+    sessionEnv = { };
+    agents = {
+      code = "agy";
+      continuousLoop = {
+        enable = true;
+        allowedModels = [
+          "claude"
+          "codex"
+          "agy"
+        ];
+      };
+      claude = {
+        enable = true;
+        configDir = null;
+        mcpServers = { };
+        excludeMcpServers = [ ];
+        effortLevel = "medium";
+        enableOrganizationalMcp = false;
+        disableAutoMode = true;
+      };
+      codex = {
+        enable = true;
+        configDir = null;
+        config = { };
+      };
+      agy = {
+        enable = true;
+        configDir = null;
+        settings = { };
+      };
+      opencode = {
+        enable = true;
+        configDir = null;
+        provider = "local";
+        localEndpoint = "http://localhost:11434/v1";
+        model = "ollama/qwen2.5-coder:32b";
+        apiKeyEnvVar = null;
+        config = { };
+      };
+      permissions = {
+        commands = {
+          allow = permsLib.defaultPermissions.commands.allow;
+          ask = permsLib.defaultPermissions.commands.ask;
+          deny = permsLib.defaultPermissions.commands.deny;
+          extraAllow = [ ];
+          extraAsk = [ ];
+          extraDeny = [ ];
+          allowedEnvPrefixes = permsLib.defaultPermissions.commands.allowedEnvPrefixes;
+        };
+        mcp = {
+          allow = permsLib.defaultPermissions.mcp.allow;
+          deny = permsLib.defaultPermissions.mcp.deny;
+          extraAllow = [ ];
+          extraDeny = [ ];
+        };
+        filesystem = {
+          allowRead = permsLib.defaultPermissions.filesystem.allowRead;
+          allowWrite = permsLib.defaultPermissions.filesystem.allowWrite;
+          sensitive = permsLib.defaultPermissions.filesystem.sensitive;
+          additionalDirectories = permsLib.defaultPermissions.filesystem.additionalDirectories;
+        };
       };
     };
   };
+
+  mergePermissionsLayer =
+    lhs: rhs:
+    let
+      lCmd = lhs.commands or { };
+      rCmd = rhs.commands or { };
+      lMcp = lhs.mcp or { };
+      rMcp = rhs.mcp or { };
+      lFs = lhs.filesystem or { };
+      rFs = rhs.filesystem or { };
+    in
+    {
+      commands = {
+        allow = pickNonNull (lCmd.allow or null) (rCmd.allow or null);
+        ask = pickNonNull (lCmd.ask or null) (rCmd.ask or null);
+        deny = pickNonNull (lCmd.deny or null) (rCmd.deny or null);
+        extraAllow = lib.unique ((lCmd.extraAllow or [ ]) ++ (rCmd.extraAllow or [ ]));
+        extraAsk = lib.unique ((lCmd.extraAsk or [ ]) ++ (rCmd.extraAsk or [ ]));
+        extraDeny = lib.unique ((lCmd.extraDeny or [ ]) ++ (rCmd.extraDeny or [ ]));
+        allowedEnvPrefixes = mergeEnvPrefixMaps (lCmd.allowedEnvPrefixes or { }) (
+          rCmd.allowedEnvPrefixes or { }
+        );
+      };
+      mcp = {
+        allow = pickNonNull (lMcp.allow or null) (rMcp.allow or null);
+        deny = pickNonNull (lMcp.deny or null) (rMcp.deny or null);
+        extraAllow = lib.unique ((lMcp.extraAllow or [ ]) ++ (rMcp.extraAllow or [ ]));
+        extraDeny = lib.unique ((lMcp.extraDeny or [ ]) ++ (rMcp.extraDeny or [ ]));
+      };
+      filesystem = {
+        allowRead = pickNonNull (lFs.allowRead or null) (rFs.allowRead or null);
+        allowWrite = pickNonNull (lFs.allowWrite or null) (rFs.allowWrite or null);
+        sensitive = pickNonNull (lFs.sensitive or null) (rFs.sensitive or null);
+        additionalDirectories = lib.unique (
+          (lFs.additionalDirectories or [ ]) ++ (rFs.additionalDirectories or [ ])
+        );
+      };
+    };
+
+  mergeProfileLayer =
+    lhs: rhs:
+    let
+      lId = lhs.identity or { };
+      rId = rhs.identity or { };
+      lAws = lhs.aws or { };
+      rAws = rhs.aws or { };
+      lDrive = lhs.drive or { };
+      rDrive = rhs.drive or { };
+      lGit = lhs.git or { };
+      rGit = rhs.git or { };
+      lAg = lhs.agents or { };
+      rAg = rhs.agents or { };
+      lLoop = lAg.continuousLoop or { };
+      rLoop = rAg.continuousLoop or { };
+      lClaude = lAg.claude or { };
+      rClaude = rAg.claude or { };
+      lCodex = lAg.codex or { };
+      rCodex = rAg.codex or { };
+      lAgy = lAg.agy or { };
+      rAgy = rAg.agy or { };
+      lOc = lAg.opencode or { };
+      rOc = rAg.opencode or { };
+    in
+    (lhs // rhs)
+    // {
+      identity = {
+        fullName = pickNonNull (lId.fullName or null) (rId.fullName or null);
+        email = pickNonNull (lId.email or null) (rId.email or null);
+        github = pickNonNull (lId.github or null) (rId.github or null);
+        signingKey = pickNonNull (lId.signingKey or null) (rId.signingKey or null);
+        signingFormat = pickNonNull (lId.signingFormat or null) (rId.signingFormat or null);
+      };
+      aws = {
+        profile = pickNonNull (lAws.profile or null) (rAws.profile or null);
+        region = pickNonNull (lAws.region or null) (rAws.region or null);
+        roleArn = pickNonNull (lAws.roleArn or null) (rAws.roleArn or null);
+        configFile = pickNonNull (lAws.configFile or null) (rAws.configFile or null);
+      };
+      drive = {
+        account = pickNonNull (lDrive.account or null) (rDrive.account or null);
+      };
+      git = {
+        extraConfig = recursiveUpdate (lGit.extraConfig or { }) (rGit.extraConfig or { });
+      };
+      env = (lhs.env or { }) // (rhs.env or { });
+      sessionEnv = (lhs.sessionEnv or { }) // (rhs.sessionEnv or { });
+      agents = {
+        code = pickNonNull (lAg.code or null) (rAg.code or null);
+        continuousLoop = {
+          enable = pickNonNull (lLoop.enable or null) (rLoop.enable or null);
+          allowedModels = pickNonNull (lLoop.allowedModels or null) (rLoop.allowedModels or null);
+        };
+        claude = {
+          enable = pickNonNull (lClaude.enable or null) (rClaude.enable or null);
+          configDir = pickNonNull (lClaude.configDir or null) (rClaude.configDir or null);
+          mcpServers = (lClaude.mcpServers or { }) // (rClaude.mcpServers or { });
+          excludeMcpServers = lib.unique (
+            (lClaude.excludeMcpServers or [ ]) ++ (rClaude.excludeMcpServers or [ ])
+          );
+          effortLevel = pickNonNull (lClaude.effortLevel or null) (rClaude.effortLevel or null);
+          enableOrganizationalMcp = pickNonNull (lClaude.enableOrganizationalMcp or null) (
+            rClaude.enableOrganizationalMcp or null
+          );
+          disableAutoMode = pickNonNull (lClaude.disableAutoMode or null) (rClaude.disableAutoMode or null);
+        };
+        codex = {
+          enable = pickNonNull (lCodex.enable or null) (rCodex.enable or null);
+          configDir = pickNonNull (lCodex.configDir or null) (rCodex.configDir or null);
+          config = recursiveUpdate (lCodex.config or { }) (rCodex.config or { });
+        };
+        agy = {
+          enable = pickNonNull (lAgy.enable or null) (rAgy.enable or null);
+          configDir = pickNonNull (lAgy.configDir or null) (rAgy.configDir or null);
+          settings = recursiveUpdate (lAgy.settings or { }) (rAgy.settings or { });
+        };
+        opencode = {
+          enable = pickNonNull (lOc.enable or null) (rOc.enable or null);
+          configDir = pickNonNull (lOc.configDir or null) (rOc.configDir or null);
+          provider = pickNonNull (lOc.provider or null) (rOc.provider or null);
+          localEndpoint = pickNonNull (lOc.localEndpoint or null) (rOc.localEndpoint or null);
+          model = pickNonNull (lOc.model or null) (rOc.model or null);
+          apiKeyEnvVar = pickNonNull (lOc.apiKeyEnvVar or null) (rOc.apiKeyEnvVar or null);
+          config = recursiveUpdate (lOc.config or { }) (rOc.config or { });
+        };
+        permissions = mergePermissionsLayer (lAg.permissions or { }) (rAg.permissions or { });
+      };
+    };
+
+  finalizeProfile =
+    merged:
+    merged
+    // {
+      agents = merged.agents // {
+        permissions = permsLib.resolvePermissions merged.agents.permissions;
+      };
+    };
+
+  baseline = mergeProfileLayer seedProfileDefaults cfg.baseline;
+  resolvedBaseline = finalizeProfile baseline;
   profilesList = attrValues cfg.profiles;
 
   primaries = filter (p: p.isPrimary) profilesList;
@@ -27,34 +254,57 @@ let
     else
       null;
 
-  mergeNonNull =
-    lhs: rhs:
-    if isAttrs lhs && isAttrs rhs then
-      lhs
-      // (mapAttrs (
-        name: rhsVal: if hasAttr name lhs then mergeNonNull lhs.${name} rhsVal else rhsVal
-      ) rhs)
-    else if rhs != null then
-      rhs
-    else
-      lhs;
-
-  # Recursive resolution helper merging baseline -> profile -> hostOverrides
-  resolveProfile =
+  # Recursive resolution helper merging seedDefaults -> baseline -> parent -> profile -> hostOverride
+  resolveProfileRaw =
     p:
     let
       parent =
         if p.inherits != null && hasAttr p.inherits cfg.profiles then
-          resolveProfile cfg.profiles.${p.inherits}
+          resolveProfileRaw cfg.profiles.${p.inherits}
         else
           baseline;
-      mergedWithParent = mergeNonNull parent p;
+      mergedWithParent = mergeProfileLayer parent p;
       hostOverride = cfg.hosts.${cfg.hostName}.profileOverrides.${p.name} or { };
     in
-    mergeNonNull mergedWithParent hostOverride;
+    mergeProfileLayer mergedWithParent hostOverride;
+
+  resolveProfile = p: finalizeProfile (resolveProfileRaw p);
 
   # List of fully resolved profiles
   resolvedProfiles = map resolveProfile profilesList;
+
+  normalizePrefix = p: if p == "/" then "/" else lib.removeSuffix "/" p;
+  prefixLen = p: builtins.stringLength (normalizePrefix p);
+
+  # Longest-prefix-first ordering for deterministic directory routing
+  sortedFolderOverridePaths = builtins.sort (
+    a: b:
+    let
+      la = prefixLen a;
+      lb = prefixLen b;
+    in
+    if la != lb then la > lb else a < b
+  ) (attrNames cfg.folderOverrides);
+
+  sortedProfilePathEntries =
+    builtins.sort
+      (
+        a: b:
+        let
+          la = prefixLen a.prefix;
+          lb = prefixLen b.prefix;
+        in
+        if la != lb then la > lb else a.prefix < b.prefix
+      )
+      (
+        concatMap (
+          p:
+          map (prefix: {
+            inherit prefix;
+            profileName = p.name;
+          }) p.pathPrefixes
+        ) resolvedProfiles
+      );
 
   serializeClaudeMcpServer =
     server:
@@ -165,9 +415,9 @@ let
       builtins.toJSON (
         {
           env =
-            (mapAttrs (_: expandHome) (profile.sessionEnv // profile.env))
+            (mapAttrs (_: expandHome) profile.sessionEnv)
             # Only bake DRIVE_ACCOUNT statically when explicitly configured in Nix so
-            # runtime `drive-account bind` and `local.env` overrides are never shadowed.
+            # runtime `drive-account bind`, `folderOverrides`, and `local.env` are never shadowed.
             // (optionalAttrs (profile.drive.account != null) {
               DRIVE_ACCOUNT = profile.drive.account;
             })
@@ -403,6 +653,119 @@ let
       '';
     };
 
+  # Reconcile Nix-managed Claude settings.json while preserving runtime UI/hook keys
+  # and optionally merging validated rules from ~/.config/profiles/<profile>/permissions.local.json
+  reconcileClaudeSettingsPy = pkgs.writeText "reconcile-claude-settings.py" ''
+    import json
+    import pathlib
+    import re
+    import sys
+
+    target_path = pathlib.Path(sys.argv[1])
+    source_path = pathlib.Path(sys.argv[2])
+    local_perms_path = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+
+    NIX_MANAGED_TOP_KEYS = {
+        "attribution",
+        "autoMemoryEnabled",
+        "autoMode",
+        "autoUpdaterStatus",
+        "axScreenReader",
+        "disableAutoMode",
+        "effortLevel",
+        "env",
+        "feedback",
+        "feedbackSurveyRate",
+        "permissions",
+        "prefersReducedMotion",
+        "spinnerTipsEnabled",
+        "telemetry",
+    }
+
+    ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+
+    def is_safe_local_allow_rule(rule: str) -> bool:
+        if not isinstance(rule, str) or ":*" in rule:
+            return False
+        if rule.startswith("Bash(") and rule.endswith(")"):
+            inner = rule[5:-1]
+            toks = inner.split(" ")
+            idx = 0
+            while idx < len(toks):
+                m = ENV_ASSIGN_RE.match(toks[idx])
+                if not m:
+                    break
+                if "*" in m.group(2):
+                    return False
+                idx += 1
+            rest = " ".join(toks[idx:])
+            stripped = rest[:-2] if rest.endswith(" *") else (rest[:-1] if rest.endswith("*") else rest)
+            if "*" in stripped:
+                return False
+        return True
+
+    source_doc = json.loads(source_path.read_text(encoding="utf-8"))
+    target_doc = {}
+    if target_path.is_file():
+        try:
+            loaded = json.loads(target_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                target_doc = loaded
+        except json.JSONDecodeError:
+            target_doc = {}
+
+    merged = {k: v for k, v in target_doc.items() if k not in NIX_MANAGED_TOP_KEYS}
+    merged.update(source_doc)
+
+    if local_perms_path and local_perms_path.is_file():
+        try:
+            raw_local = json.loads(local_perms_path.read_text(encoding="utf-8"))
+            local_block = (
+                raw_local.get("permissions", raw_local)
+                if isinstance(raw_local, dict)
+                else {}
+            )
+        except json.JSONDecodeError as exc:
+            print(f"warning: ignoring invalid JSON in {local_perms_path}: {exc}", file=sys.stderr)
+            local_block = {}
+
+        if isinstance(local_block, dict):
+            perms = dict(merged.get("permissions", {}))
+            for tier in ("allow", "ask", "deny"):
+                extra = local_block.get(tier, [])
+                if isinstance(extra, list):
+                    existing = list(perms.get(tier, []))
+                    seen = set(existing)
+                    for item in extra:
+                        if not isinstance(item, str):
+                            continue
+                        if tier == "allow" and not is_safe_local_allow_rule(item):
+                            print(
+                                f"warning: skipping unsafe allow rule in {local_perms_path}: {item}",
+                                file=sys.stderr,
+                            )
+                            continue
+                        if item not in seen:
+                            existing.append(item)
+                            seen.add(item)
+                    perms[tier] = existing
+            extra_dirs = local_block.get("additionalDirectories", [])
+            if isinstance(extra_dirs, list):
+                existing_dirs = list(perms.get("additionalDirectories", []))
+                for d in extra_dirs:
+                    if isinstance(d, str) and d not in existing_dirs:
+                        existing_dirs.append(d)
+                if existing_dirs:
+                    perms["additionalDirectories"] = existing_dirs
+            merged["permissions"] = perms
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_name(f".{target_path.name}.tmp")
+    tmp_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    tmp_path.chmod(0o600)
+    tmp_path.replace(target_path)
+  '';
+
   # Helper script to dynamically route tools based on CWD
   profile-router = pkgs.writeShellApplication {
     name = "profile-router";
@@ -413,18 +776,32 @@ let
     text = ''
       cwd="$(pwd -P)"
       active_profile=""
+      matched_override=""
       folder_drive_account=""
 
-      # 1. Match folderOverrides (highest priority)
-      ${concatMapStringsSep "\n" (overridePath: ''
-        expanded_override="${builtins.replaceStrings [ "~" ] [ "$HOME" ] overridePath}"
-        if [[ "$cwd" == "$expanded_override" || "$cwd" == "$expanded_override"/* ]]; then
-          active_profile="${cfg.folderOverrides.${overridePath}.inherits or primaryProfile.name}"
-          ${optionalString (cfg.folderOverrides.${overridePath}.drive.account != null) ''
-            folder_drive_account=${lib.escapeShellArg cfg.folderOverrides.${overridePath}.drive.account}
-          ''}
-        fi
-      '') (attrNames cfg.folderOverrides)}
+      # 1. Match folderOverrides (longest prefix wins)
+      ${concatMapStringsSep "\n" (
+        overridePath:
+        let
+          fo = cfg.folderOverrides.${overridePath};
+          normPath = normalizePrefix overridePath;
+          overrideId = builtins.hashString "sha256" overridePath;
+        in
+        ''
+          if [ -z "$matched_override" ]; then
+            expanded_override="${builtins.replaceStrings [ "~" ] [ "$HOME" ] normPath}"
+            if [[ "$cwd" == "$expanded_override" || "$cwd" == "$expanded_override"/* ]]; then
+              matched_override="${overrideId}"
+              ${optionalString (fo.inherits != null) ''
+                active_profile=${lib.escapeShellArg fo.inherits}
+              ''}
+              ${optionalString (fo.drive.account != null) ''
+                folder_drive_account=${lib.escapeShellArg fo.drive.account}
+              ''}
+            fi
+          fi
+        ''
+      ) sortedFolderOverridePaths}
 
       # A gateway client may inherit an explicit account from its launcher.
       inherited_drive_account="''${DRIVE_ACCOUNT:-}"
@@ -434,16 +811,22 @@ let
         exit 0
       fi
 
-      # 2. Match pathPrefixes (directory match wins over environment defaults)
+      # 2. Match pathPrefixes (longest prefix wins over environment defaults)
       if [ -z "$active_profile" ]; then
-        ${concatMapStringsSep "\n" (p: ''
-          ${concatMapStringsSep "\n" (prefix: ''
-            expanded_prefix="${builtins.replaceStrings [ "~" ] [ "$HOME" ] prefix}"
-            if [[ "$cwd" == "$expanded_prefix" || "$cwd" == "$expanded_prefix"/* ]]; then
-              active_profile="${p.name}"
+        ${concatMapStringsSep "\n" (
+          entry:
+          let
+            normPrefix = normalizePrefix entry.prefix;
+          in
+          ''
+            if [ -z "$active_profile" ]; then
+              expanded_prefix="${builtins.replaceStrings [ "~" ] [ "$HOME" ] normPrefix}"
+              if [[ "$cwd" == "$expanded_prefix" || "$cwd" == "$expanded_prefix"/* ]]; then
+                active_profile="${entry.profileName}"
+              fi
             fi
-          '') p.pathPrefixes}
-        '') resolvedProfiles}
+          ''
+        ) sortedProfilePathEntries}
       fi
 
       # 3. Fall back to environment variable or primary profile default
@@ -604,9 +987,81 @@ let
         set +a
       fi
 
-      if [[ -n "$folder_drive_account" ]]; then
-        export DRIVE_ACCOUNT="$folder_drive_account"
-      fi
+      # 3. Apply matched folderOverrides (most specific directory scope wins over profile defaults)
+      ${concatMapStringsSep "\n" (
+        overridePath:
+        let
+          fo = cfg.folderOverrides.${overridePath};
+          overrideId = builtins.hashString "sha256" overridePath;
+        in
+        ''
+          if [ "$matched_override" = "${overrideId}" ]; then
+            :
+            ${optionalString (fo.agents.code != null) ''
+              CODE_AGENT=${lib.escapeShellArg fo.agents.code}
+              export CODE_AGENT
+            ''}
+            ${optionalString (fo.agents.claude.configDir != null) ''
+              CLAUDE_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.agents.claude.configDir}"
+              export CLAUDE_CONFIG_DIR
+            ''}
+            ${optionalString (fo.agents.claude.enableOrganizationalMcp != null) ''
+              ENABLE_CLAUDEAI_MCP_SERVERS="${
+                if fo.agents.claude.enableOrganizationalMcp then "true" else "false"
+              }"
+              export ENABLE_CLAUDEAI_MCP_SERVERS
+            ''}
+            ${optionalString (fo.agents.codex.configDir != null) ''
+              CODEX_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.agents.codex.configDir}"
+              export CODEX_CONFIG_DIR
+              CODEX_HOME="$CODEX_CONFIG_DIR"
+              export CODEX_HOME
+            ''}
+            ${optionalString (fo.agents.agy.configDir != null) ''
+              AGY_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.agents.agy.configDir}"
+              export AGY_CONFIG_DIR
+            ''}
+            ${optionalString (fo.agents.opencode.configDir != null) ''
+              OPENCODE_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.agents.opencode.configDir}"
+              export OPENCODE_CONFIG_DIR
+              OPENCODE_CACHE_DIR="$OPENCODE_CONFIG_DIR/cache"
+              export OPENCODE_CACHE_DIR
+              OPENCODE_STATE_DIR="$OPENCODE_CONFIG_DIR/state"
+              export OPENCODE_STATE_DIR
+            ''}
+            ${optionalString (fo.aws.configFile != null) ''
+              AWS_CONFIG_FILE="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.aws.configFile}"
+              export AWS_CONFIG_FILE
+            ''}
+            ${optionalString (fo.aws.profile != null) ''
+              AWS_PROFILE=${lib.escapeShellArg fo.aws.profile}
+              export AWS_PROFILE
+            ''}
+            ${optionalString (fo.aws.region != null) ''
+              AWS_REGION=${lib.escapeShellArg fo.aws.region}
+              export AWS_REGION
+            ''}
+            ${optionalString (fo.aws.roleArn != null) ''
+              AWS_ROLE_ARN=${lib.escapeShellArg fo.aws.roleArn}
+              export AWS_ROLE_ARN
+            ''}
+            ${optionalString (fo.identity.email != null) ''
+              GIT_AUTHOR_EMAIL=${lib.escapeShellArg fo.identity.email}
+              export GIT_AUTHOR_EMAIL
+              GIT_COMMITTER_EMAIL=${lib.escapeShellArg fo.identity.email}
+              export GIT_COMMITTER_EMAIL
+            ''}
+            ${optionalString (fo.drive.account != null) ''
+              DRIVE_ACCOUNT=${lib.escapeShellArg fo.drive.account}
+              export DRIVE_ACCOUNT
+            ''}
+            ${concatMapStringsSep "\n" (k: ''
+              ${k}="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.env.${k}}"
+              export ${k}
+            '') (attrNames fo.env)}
+          fi
+        ''
+      ) sortedFolderOverridePaths}
 
       case "''${1:-}" in
         --show-profile)
@@ -668,6 +1123,7 @@ in
     programs.agy.enable = true;
     programs.opencode.enable = true;
     developer.profileRouter = profile-router;
+    developer.resolvedBaseline = resolvedBaseline;
     developer.resolvedProfiles = listToAttrs (map (p: nameValuePair p.name p) resolvedProfiles);
     developer.claudeUserConfigs = listToAttrs (
       map (p: nameValuePair p.name (mkClaudeUserConfig p)) resolvedProfiles
@@ -788,32 +1244,15 @@ in
 
         install -m 600 "${./../agents/core/codex/config.toml}" "$codex_dest_dir/config.toml"
 
-        if [ ! -f "$claude_dest_dir/settings.json" ]; then
-          install -m 600 "${mkClaudeSettings p}" "$claude_dest_dir/settings.json"
-        else
-          ${pkgs.jq}/bin/jq -s '
-            .[0] as $target | .[1] as $source
-            | (($target * $source) | del(.env.CLAUDE_AX_SCREEN_READER) | del(.autoMode))
-            | .permissions = $source.permissions
-          ' "$claude_dest_dir/settings.json" "${mkClaudeSettings p}" > "$claude_dest_dir/settings.json.tmp"
-          chmod 600 "$claude_dest_dir/settings.json.tmp"
-          mv "$claude_dest_dir/settings.json.tmp" "$claude_dest_dir/settings.json"
-        fi
+        local_perms_file="$profile_dir/permissions.local.json"
+        ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
+          "$claude_dest_dir/settings.json" "${mkClaudeSettings p}" "$local_perms_file"
 
         ${optionalString (p.name == primaryProfile.name) ''
           for base_claude_dir in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}/.claude"; do
             mkdir -p "$base_claude_dir"
-            if [ ! -f "$base_claude_dir/settings.json" ]; then
-              install -m 600 "${mkClaudeSettings p}" "$base_claude_dir/settings.json"
-            else
-              ${pkgs.jq}/bin/jq -s '
-                .[0] as $target | .[1] as $source
-                | (($target * $source) | del(.env.CLAUDE_AX_SCREEN_READER) | del(.autoMode))
-                | .permissions = $source.permissions
-              ' "$base_claude_dir/settings.json" "${mkClaudeSettings p}" > "$base_claude_dir/settings.json.tmp"
-              chmod 600 "$base_claude_dir/settings.json.tmp"
-              mv "$base_claude_dir/settings.json.tmp" "$base_claude_dir/settings.json"
-            fi
+            ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
+              "$base_claude_dir/settings.json" "${mkClaudeSettings p}" "$local_perms_file"
           done
         ''}
 

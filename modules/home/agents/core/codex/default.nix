@@ -11,7 +11,9 @@ let
   config_source = ./config.toml;
   permsLib = import ../../../../developer/permissions.nix { inherit lib; };
   baseline_permissions =
-    if config ? developer && config.developer ? baseline then
+    if config ? developer && (config.developer.resolvedBaseline or null) != null then
+      config.developer.resolvedBaseline.agents.permissions
+    else if config ? developer && config.developer ? baseline then
       config.developer.baseline.agents.permissions
     else
       permsLib.defaultPermissions;

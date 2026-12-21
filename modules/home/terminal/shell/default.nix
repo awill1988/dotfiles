@@ -8,6 +8,37 @@ with lib;
 let
   cfg = config.modules.terminal.shell;
   resolvedProfilesList = attrValues config.developer.resolvedProfiles;
+  folderOverrides = config.developer.folderOverrides or { };
+  normalizePrefix = p: if p == "/" then "/" else removeSuffix "/" p;
+  prefixLen = p: builtins.stringLength (normalizePrefix p);
+  # Sort ascending by normalized path length so more specific paths override parent paths in sequential checks
+  sortedProfileAwsScopes =
+    builtins.sort
+      (
+        a: b:
+        let
+          la = prefixLen a.prefix;
+          lb = prefixLen b.prefix;
+        in
+        if la != lb then la < lb else a.prefix < b.prefix
+      )
+      (
+        concatMap (
+          p:
+          map (prefix: {
+            inherit prefix;
+            profile = p;
+          }) p.pathPrefixes
+        ) resolvedProfilesList
+      );
+  sortedFolderAwsOverrides = builtins.sort (
+    a: b:
+    let
+      la = prefixLen a;
+      lb = prefixLen b;
+    in
+    if la != lb then la < lb else a < b
+  ) (attrNames folderOverrides);
   primaries = filter (p: p.isPrimary) resolvedProfilesList;
   primaryProfile =
     if primaries != [ ] then
@@ -192,11 +223,15 @@ in
                 ""
             }"
 
-            ${concatMapStringsSep "\n" (p: ''
-              ${concatMapStringsSep "\n" (prefix: ''
-                if [[ "$cwd" == "${builtins.replaceStrings [ "~" ] [ "$HOME" ] prefix}" || "$cwd" == "${
-                  builtins.replaceStrings [ "~" ] [ "$HOME" ] prefix
-                }"/* ]]; then
+            ${concatMapStringsSep "\n" (
+              entry:
+              let
+                p = entry.profile;
+                normPrefix = normalizePrefix entry.prefix;
+                expanded = builtins.replaceStrings [ "~" ] [ "$HOME" ] normPrefix;
+              in
+              ''
+                if [[ "$cwd" == "${expanded}" || "$cwd" == "${expanded}"/* ]]; then
                   target_scope="${p.name}"
                   ${optionalString (p.aws.configFile != null) ''
                     target_config="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.aws.configFile}"
@@ -208,8 +243,57 @@ in
                     target_region="${p.aws.region}"
                   ''}
                 fi
-              '') p.pathPrefixes}
-            '') resolvedProfilesList}
+              ''
+            ) sortedProfileAwsScopes}
+
+            ${concatMapStringsSep "\n" (
+              overridePath:
+              let
+                fo = folderOverrides.${overridePath};
+                inherited =
+                  if fo.inherits != null && hasAttr fo.inherits config.developer.resolvedProfiles then
+                    config.developer.resolvedProfiles.${fo.inherits}
+                  else
+                    null;
+                normPath = normalizePrefix overridePath;
+                expanded = builtins.replaceStrings [ "~" ] [ "$HOME" ] normPath;
+                effConfig =
+                  if fo.aws.configFile != null then
+                    fo.aws.configFile
+                  else if inherited != null then
+                    inherited.aws.configFile
+                  else
+                    null;
+                effProfile =
+                  if fo.aws.profile != null then
+                    fo.aws.profile
+                  else if inherited != null then
+                    inherited.aws.profile
+                  else
+                    null;
+                effRegion =
+                  if fo.aws.region != null then
+                    fo.aws.region
+                  else if inherited != null then
+                    inherited.aws.region
+                  else
+                    null;
+              in
+              ''
+                if [[ "$cwd" == "${expanded}" || "$cwd" == "${expanded}"/* ]]; then
+                  target_scope="folder:${overridePath}"
+                  ${optionalString (effConfig != null) ''
+                    target_config="${builtins.replaceStrings [ "~" ] [ "$HOME" ] effConfig}"
+                  ''}
+                  ${optionalString (effProfile != null) ''
+                    target_profile="${effProfile}"
+                  ''}
+                  ${optionalString (effRegion != null) ''
+                    target_region="${effRegion}"
+                  ''}
+                fi
+              ''
+            ) sortedFolderAwsOverrides}
 
             export AWS_CONFIG_FILE="$target_config"
             if [[ "''${_ACTIVE_AWS_SCOPE:-}" != "$target_scope" ]]; then

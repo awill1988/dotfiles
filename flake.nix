@@ -292,6 +292,14 @@
         agent-permissions = import ./modules/developer/permissions-check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
+        developer-profiles = import ./modules/developer/profiles-check.nix {
+          pkgs = import inputs.nixpkgs { inherit system; };
+          home_config =
+            if system == "aarch64-darwin" then
+              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+            else
+              self.homeConfigurations.wsl-debian-personal.config;
+        };
         claude-mcp = import ./modules/developer/mcp-check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
           home_config =

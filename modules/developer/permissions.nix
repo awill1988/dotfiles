@@ -819,6 +819,22 @@ rec {
         "cp ~/.gnupg/* *"
         "cp ~/.kube/* *"
       ];
+
+      allowedEnvPrefixes = {
+        mix = [
+          "MIX_ENV=test"
+          "MIX_ENV=dev"
+        ];
+        rake = [
+          "RAILS_ENV=test"
+          "RAILS_ENV=development"
+        ];
+        bundle = [
+          "RAILS_ENV=test"
+          "RAILS_ENV=development"
+        ];
+        rspec = [ "RAILS_ENV=test" ];
+      };
     };
 
     mcp = {
@@ -844,8 +860,61 @@ rec {
       allowRead = [ "*" ];
       allowWrite = [ ];
       sensitive = sensitivePaths.unix;
+      additionalDirectories = [ ];
     };
   };
+
+  orDefault = val: fallback: if val == null then fallback else val;
+
+  # Normalize nullable base lists and fold additive extra* overrides idempotently
+  resolvePermissions =
+    perms:
+    let
+      cmds = perms.commands or { };
+      mcp = perms.mcp or { };
+      fs = perms.filesystem or { };
+      baseCmdAllow = orDefault (cmds.allow or null) defaultPermissions.commands.allow;
+      baseCmdAsk = orDefault (cmds.ask or null) defaultPermissions.commands.ask;
+      baseCmdDeny = orDefault (cmds.deny or null) defaultPermissions.commands.deny;
+      baseEnvPrefixes = orDefault (cmds.allowedEnvPrefixes or null
+      ) defaultPermissions.commands.allowedEnvPrefixes;
+      extraEnvPrefixes = cmds.extraAllowedEnvPrefixes or { };
+      mergedEnvPrefixes = lib.zipAttrsWith (_: vals: lib.unique (lib.concatLists vals)) [
+        baseEnvPrefixes
+        extraEnvPrefixes
+      ];
+      baseMcpAllow = orDefault (mcp.allow or null) defaultPermissions.mcp.allow;
+      baseMcpDeny = orDefault (mcp.deny or null) defaultPermissions.mcp.deny;
+      baseFsRead = orDefault (fs.allowRead or null) defaultPermissions.filesystem.allowRead;
+      baseFsWrite = orDefault (fs.allowWrite or null) defaultPermissions.filesystem.allowWrite;
+      baseFsSensitive = orDefault (fs.sensitive or null) defaultPermissions.filesystem.sensitive;
+      baseFsDirs = orDefault (fs.additionalDirectories or null
+      ) defaultPermissions.filesystem.additionalDirectories;
+    in
+    {
+      commands = {
+        allow = lib.unique (baseCmdAllow ++ (cmds.extraAllow or [ ]));
+        ask = lib.unique (baseCmdAsk ++ (cmds.extraAsk or [ ]));
+        deny = lib.unique (baseCmdDeny ++ (cmds.extraDeny or [ ]));
+        allowedEnvPrefixes = mergedEnvPrefixes;
+        extraAllow = [ ];
+        extraAsk = [ ];
+        extraDeny = [ ];
+        extraAllowedEnvPrefixes = { };
+      };
+      mcp = {
+        allow = lib.unique (baseMcpAllow ++ (mcp.extraAllow or [ ]));
+        deny = lib.unique (baseMcpDeny ++ (mcp.extraDeny or [ ]));
+        extraAllow = [ ];
+        extraDeny = [ ];
+      };
+      filesystem = {
+        allowRead = lib.unique (baseFsRead ++ (fs.extraAllowRead or [ ]));
+        allowWrite = lib.unique (baseFsWrite ++ (fs.extraAllowWrite or [ ]));
+        sensitive = lib.unique (baseFsSensitive ++ (fs.extraSensitive or [ ]));
+        additionalDirectories = lib.unique (baseFsDirs ++ (fs.extraAdditionalDirectories or [ ]));
+      };
+    };
 
   # Helper: Determine whether a sensitive path entry is a file/glob rather than a directory
   isSensitiveFileOrGlob =
@@ -972,161 +1041,89 @@ rec {
   # Helper: Convert server/tool to AGY mcp(<server>/<tool>)
   toAgyMcp = tool: if lib.hasPrefix "mcp(" tool then tool else "mcp(${tool})";
 
-  # Environment-variable prefixes commonly prepended to cloud/container/language CLIs in Claude
-  claudeToolEnvMap = {
-    aws = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "AWS_DEFAULT_REGION=*"
-      "AWS_SDK_LOAD_CONFIG=*"
-    ];
-    aws-vault = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "AWS_DEFAULT_REGION=*"
-    ];
-    tofu = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "AWS_DEFAULT_REGION=*"
-      "TF_WORKSPACE=*"
-      "TF_IN_AUTOMATION=*"
-      "TF_LOG=*"
-    ];
-    terraform = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "AWS_DEFAULT_REGION=*"
-      "TF_WORKSPACE=*"
-      "TF_IN_AUTOMATION=*"
-      "TF_LOG=*"
-    ];
-    steampipe = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-    ];
-    snow = [
-      "AWS_PROFILE=*"
-      "SNOWFLAKE_DEFAULT_CONNECTION_NAME=*"
-    ];
-    docker = [
-      "DOCKER_HOST=*"
-      "DOCKER_BUILDKIT=*"
-      "COMPOSE_PROJECT_NAME=*"
-    ];
-    podman = [ "CONTAINER_HOST=*" ];
-    kubectl = [ "KUBECONFIG=*" ];
-    helm = [ "KUBECONFIG=*" ];
-    trivy = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-    ];
-    psql = [
-      "PGPASSWORD=*"
-      "PGHOST=*"
-      "PGPORT=*"
-      "PGUSER=*"
-      "PGDATABASE=*"
-    ];
-    dropdb = [
-      "PGPASSWORD=*"
-      "PGHOST=*"
-      "PGUSER=*"
-    ];
-    cargo = [
-      "RUST_LOG=*"
-      "RUST_BACKTRACE=*"
-      "CARGO_TERM_COLOR=*"
-    ];
-    go = [
-      "CGO_ENABLED=*"
-      "GOOS=*"
-      "GOARCH=*"
-    ];
-    uv = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "PYTHONPATH=*"
-    ];
-    python = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "PYTHONPATH=*"
-    ];
-    python3 = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "PYTHONPATH=*"
-    ];
-    pytest = [
-      "AWS_PROFILE=*"
-      "AWS_REGION=*"
-      "PYTHONPATH=*"
-    ];
-    poetry = [
-      "AWS_PROFILE=*"
-      "PYTHONPATH=*"
-    ];
-    pnpm = [
-      "NODE_ENV=*"
-      "CI=*"
-    ];
-    npm = [
-      "NODE_ENV=*"
-      "CI=*"
-    ];
-    yarn = [
-      "NODE_ENV=*"
-      "CI=*"
-    ];
-    bun = [
-      "NODE_ENV=*"
-      "CI=*"
-    ];
-    node = [ "NODE_ENV=*" ];
-    mix = [ "MIX_ENV=*" ];
-    rake = [ "RAILS_ENV=*" ];
-    bundle = [ "RAILS_ENV=*" ];
-    rspec = [ "RAILS_ENV=*" ];
-  };
+  # Environment variables that alter executable/module/library resolution and must never be auto-allowed
+  forbiddenEnvNames = [
+    "BASH_ENV"
+    "CDPATH"
+    "CLASSPATH"
+    "ENV"
+    "GEM_HOME"
+    "GEM_PATH"
+    "GIT_EXEC_PATH"
+    "LD_AUDIT"
+    "LD_LIBRARY_PATH"
+    "LD_PRELOAD"
+    "NODE_PATH"
+    "PATH"
+    "PERL5LIB"
+    "PERLLIB"
+    "PYTHONHOME"
+    "PYTHONPATH"
+    "RUBYLIB"
+  ];
+
+  # Validate a single exact VAR=VALUE token or space-separated sequence of exact VAR=VALUE tokens
+  validateExactEnvPrefix =
+    entry:
+    let
+      tokens = lib.filter (t: t != "") (lib.splitString " " entry);
+      validToken =
+        tok:
+        let
+          parts = lib.splitString "=" tok;
+          varName = builtins.head parts;
+          varVal = lib.concatStringsSep "=" (builtins.tail parts);
+          validSyntax =
+            (builtins.length parts >= 2)
+            && (builtins.match "[A-Za-z_][A-Za-z0-9_]*" varName != null)
+            && varVal != ""
+            && !(lib.hasInfix "*" varVal)
+            && (builtins.match ".*[[:space:]].*" varVal == null);
+          notHijackVar = !(builtins.elem varName forbiddenEnvNames) && !(lib.hasPrefix "DYLD_" varName);
+        in
+        validSyntax && notHijackVar;
+    in
+    if tokens != [ ] && builtins.all validToken tokens then
+      lib.concatStringsSep " " tokens
+    else
+      throw "Invalid or unsafe Claude allowedEnvPrefixes entry '${entry}': every token must be an exact VAR=VALUE literal without '*' or module/library search-path hijacking.";
 
   # Translates general permissions into Claude settings permissions block
   toClaudePermissions =
-    perms:
+    rawPerms:
     let
-      allowInput = perms.commands.allow or [ ];
-      askInput = perms.commands.ask or defaultPermissions.commands.ask;
-      denyInput = perms.commands.deny or [ ];
+      perms = resolvePermissions rawPerms;
+      allowInput = perms.commands.allow;
+      askInput = perms.commands.ask;
+      denyInput = perms.commands.deny;
+      envPrefixMap = perms.commands.allowedEnvPrefixes;
 
       firstToken = cmd: builtins.head (lib.splitString " " (lib.removeSuffix " *" cmd));
       allowedBins = lib.unique (map firstToken allowInput);
 
       envAllowCommands = lib.concatMap (
         bin:
-        if builtins.elem bin allowedBins && builtins.hasAttr bin claudeToolEnvMap then
-          map (envPref: "Bash(${envPref} ${bin} *)") claudeToolEnvMap.${bin}
+        if builtins.elem bin allowedBins && builtins.hasAttr bin envPrefixMap then
+          lib.concatMap (
+            rawPref:
+            let
+              envPref = validateExactEnvPrefix rawPref;
+            in
+            toClaudeCommand "${envPref} ${bin}"
+          ) envPrefixMap.${bin}
         else
           [ ]
-      ) (builtins.attrNames claudeToolEnvMap);
-
-      envAskCommands = lib.concatMap (
-        cmd:
-        let
-          bin = firstToken cmd;
-          prefixes = claudeToolEnvMap.${bin} or [ ];
-        in
-        lib.concatMap (envPref: toClaudeCommand "${envPref} ${cmd}") prefixes
-      ) askInput;
+      ) (builtins.attrNames envPrefixMap);
 
       allowCommands = lib.unique ((lib.concatMap toClaudeCommand allowInput) ++ envAllowCommands);
-      askCommands = lib.unique ((lib.concatMap toClaudeCommand askInput) ++ envAskCommands);
+      askCommands = lib.unique (lib.concatMap toClaudeCommand askInput);
       denyCommands = lib.unique (lib.concatMap toClaudeCommand denyInput);
 
-      allowMcp = map toClaudeMcp (perms.mcp.allow or [ ]);
-      denyMcp = map toClaudeMcp (perms.mcp.deny or [ ]);
+      allowMcp = map toClaudeMcp perms.mcp.allow;
+      denyMcp = map toClaudeMcp perms.mcp.deny;
 
       allowReads =
-        if (perms.filesystem.allowRead or [ ]) != [ ] then
+        if perms.filesystem.allowRead != [ ] then
           [
             "Read(//nix/store/**)"
             "Read(//tmp/**)"
@@ -1147,7 +1144,7 @@ rec {
       # Sensitive path reads should never be auto-approved
       unixSensitive = lib.filter (
         p: !(lib.hasPrefix "%" p) && !(lib.hasInfix "\\" p) && !(lib.hasPrefix "C:" p)
-      ) (perms.filesystem.sensitive or [ ]);
+      ) perms.filesystem.sensitive;
 
       toClaudeReadPath = p: if lib.hasPrefix "/" p then "/${p}" else p;
 
@@ -1178,30 +1175,34 @@ rec {
       deny = lib.unique (denyCommands ++ denyMcp ++ sensitiveDenyReads);
       disableAutoMode = "disable";
       defaultMode = "default";
+    }
+    // lib.optionalAttrs (perms.filesystem.additionalDirectories != [ ]) {
+      additionalDirectories = perms.filesystem.additionalDirectories;
     };
 
   # Translates general permissions into AGY settings permissions block
   toAgyPermissions =
-    perms:
+    rawPerms:
     let
-      allowInput = perms.commands.allow or [ ];
-      askInput = perms.commands.ask or defaultPermissions.commands.ask;
-      denyInput = perms.commands.deny or [ ];
+      perms = resolvePermissions rawPerms;
+      allowInput = perms.commands.allow;
+      askInput = perms.commands.ask;
+      denyInput = perms.commands.deny;
 
       allowCommands = lib.unique (map toAgyCommand allowInput);
       askCommands = lib.unique (map toAgyCommand askInput);
       denyCommands = lib.unique (map toAgyCommand denyInput);
 
-      allowMcp = map toAgyMcp (perms.mcp.allow or [ ]);
-      denyMcp = map toAgyMcp (perms.mcp.deny or [ ]);
+      allowMcp = map toAgyMcp perms.mcp.allow;
+      denyMcp = map toAgyMcp perms.mcp.deny;
 
-      allowRead = if (perms.filesystem.allowRead or [ ]) != [ ] then [ "read_file(*)" ] else [ ];
-      allowWrite = if (perms.filesystem.allowWrite or [ ]) != [ ] then [ "write_file(*)" ] else [ ];
+      allowRead = if perms.filesystem.allowRead != [ ] then [ "read_file(*)" ] else [ ];
+      allowWrite = if perms.filesystem.allowWrite != [ ] then [ "write_file(*)" ] else [ ];
 
       # Filter out Windows paths that trigger parse failures in AGY permission grant store
       unixSensitive = lib.filter (
         p: !(lib.hasPrefix "%" p) && !(lib.hasInfix "\\" p) && !(lib.hasPrefix "C:" p)
-      ) (perms.filesystem.sensitive or [ ]);
+      ) perms.filesystem.sensitive;
 
       # Sensitive reads require interactive user permission via "ask"
       sensitiveAskReads = lib.concatMap (
@@ -1384,11 +1385,12 @@ rec {
 
   # Translates general permissions into Codex Starlark default.rules
   toCodexRules =
-    perms:
+    rawPerms:
     let
-      allowInput = perms.commands.allow or [ ];
-      askInput = perms.commands.ask or defaultPermissions.commands.ask;
-      denyInput = perms.commands.deny or [ ];
+      perms = resolvePermissions rawPerms;
+      allowInput = perms.commands.allow;
+      askInput = perms.commands.ask;
+      denyInput = perms.commands.deny;
 
       # Only emit literal prefix_rules for patterns without embedded '*' globs
       toLiteralTokenList =
@@ -1449,11 +1451,12 @@ rec {
 
   # Ordered OpenCode bash permission entries (last-matching-rule-wins: * -> allow -> ask -> deny)
   toOpencodeBashEntries =
-    perms:
+    rawPerms:
     let
-      allowInput = perms.commands.allow or [ ];
-      askInput = perms.commands.ask or defaultPermissions.commands.ask;
-      denyInput = perms.commands.deny or [ ];
+      perms = resolvePermissions rawPerms;
+      allowInput = perms.commands.allow;
+      askInput = perms.commands.ask;
+      denyInput = perms.commands.deny;
 
       expandEntry =
         decision: cmd:

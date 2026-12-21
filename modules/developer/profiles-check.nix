@@ -1,0 +1,168 @@
+{ pkgs, home_config }:
+let
+  inherit (pkgs) lib;
+  profileRouter = home_config.developer.profileRouter;
+  resolved = home_config.developer.resolvedProfiles;
+
+  # Evaluate synthetic inheritance + host override + additive permission scenarios
+  evalSynthetic = lib.evalModules {
+    modules = [
+      ./profiles.nix
+      {
+        developer = {
+          hostName = "macbook-test";
+          baseline = {
+            identity.fullName = "Test Owner";
+            agents.code = "agy";
+            agents.permissions.commands.extraAllow = [ "custom-base *" ];
+          };
+          hosts."macbook-test" = {
+            username = "tester";
+            system = pkgs.stdenv.hostPlatform.system;
+            homeDirectory = "/Users/tester";
+            primaryProfile = "personal";
+            profileOverrides.child = {
+              agents.claude.effortLevel = "high";
+              agents.permissions.commands.extraAllow = [ "host-only *" ];
+            };
+          };
+          profiles = {
+            personal = {
+              isPrimary = true;
+            };
+            parent_work = {
+              agents.code = "claude";
+              aws.profile = "work-staging";
+              aws.region = "us-west-2";
+              agents.claude.enableOrganizationalMcp = true;
+              agents.opencode.provider = "anthropic";
+              agents.opencode.model = "anthropic/claude-3-7-sonnet";
+              agents.permissions = {
+                commands = {
+                  extraAllow = [ "work-cli *" ];
+                  allowedEnvPrefixes.aws = [ "AWS_PROFILE=work-staging" ];
+                };
+                mcp.extraAllow = [ "linear/*" ];
+                filesystem.additionalDirectories = [ "~/.config/arro" ];
+              };
+            };
+            child = {
+              inherits = "parent_work";
+              aws.profile = "work-audit";
+              agents.permissions = {
+                commands = {
+                  extraAllow = [ "audit-cli *" ];
+                  allowedEnvPrefixes.aws = [ "AWS_PROFILE=work-audit" ];
+                };
+                mcp.extraAllow = [ "vanta/*" ];
+              };
+            };
+          };
+        };
+      }
+    ];
+  };
+
+  # Exercise the exact resolution pipeline via a minimal Home Manager-compatible shim
+  permsLib = import ./permissions.nix { inherit lib; };
+  synthCfg = evalSynthetic.config.developer;
+  pickNonNull = lhs: rhs: if rhs != null then rhs else lhs;
+
+  resolvedWorkJson = pkgs.writeText "resolved-work-perms.json" (
+    builtins.toJSON (permsLib.toClaudePermissions resolved.work.agents.permissions)
+  );
+  synthRawJson = pkgs.writeText "synthetic-profiles.json" (
+    builtins.toJSON {
+      parentCode = synthCfg.profiles.parent_work.agents.code;
+      childRawCode = synthCfg.profiles.child.agents.code;
+      childRawEffort = synthCfg.profiles.child.agents.claude.effortLevel;
+      hostOverrideEffort = synthCfg.hosts."macbook-test".profileOverrides.child.agents.claude.effortLevel;
+      hostOverrideRawCode = synthCfg.hosts."macbook-test".profileOverrides.child.agents.code;
+    }
+  );
+in
+assert
+  pickNonNull synthCfg.profiles.parent_work.agents.code synthCfg.profiles.child.agents.code
+  == "claude";
+pkgs.runCommand "developer-profiles-contracts"
+  {
+    nativeBuildInputs = [
+      pkgs.python3
+      pkgs.bash
+      pkgs.coreutils
+    ];
+  }
+  ''
+    set -euo pipefail
+    export PYTHONDONTWRITEBYTECODE=1
+
+    # 1. Verify synthetic submodule null-safety and resolved work permissions
+    python3 - "${resolvedWorkJson}" "${synthRawJson}" <<'PY'
+    import json, pathlib, sys
+
+    work_perms = json.loads(pathlib.Path(sys.argv[1]).read_text())
+    synth = json.loads(pathlib.Path(sys.argv[2]).read_text())
+
+    # Unset fields in child submodule and hostOverrides remain null instead of clobbering parent
+    assert synth["parentCode"] == "claude"
+    assert synth["childRawCode"] is None, f"Child submodule leaked eager default: {synth['childRawCode']}"
+    assert synth["childRawEffort"] is None
+    assert synth["hostOverrideEffort"] == "high"
+    assert synth["hostOverrideRawCode"] is None
+
+    # Work profile preserves baseline contextforge/* and includes work overrides
+    assert "mcp__contextforge__*" in work_perms["allow"]
+    assert work_perms.get("additionalDirectories") == ["~/.config/arro"]
+    assert "Bash(AWS_PROFILE=arro-staging aws *)" in work_perms["allow"]
+    for rule in work_perms["allow"]:
+        assert "=*" not in rule, f"Wildcard env rule leaked into work allow: {rule}"
+    PY
+
+    # 2. Verify runtime profile-router CWD routing, folderOverrides, and local.env precedence
+    tmphome="$(mktemp -d)"
+    export HOME="$tmphome"
+    export XDG_CONFIG_HOME="$tmphome/.config"
+    unset DEVELOPER_PROFILE AWS_PROFILE AWS_REGION AWS_CONFIG_FILE DRIVE_ACCOUNT SECURITY_AUDIT_ACTIVE
+
+    mkdir -p "$HOME/projects/awill1988/demo"
+    mkdir -p "$HOME/projects/arro/banking"
+    mkdir -p "$HOME/projects/arro/security-audit/nested"
+    mkdir -p "$HOME/.local/share/linkedin-profile-manager/career/sources/personal"
+
+    out_personal="$(cd "$HOME/projects/awill1988/demo" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_personal" | grep -q '^DEVELOPER_PROFILE=personal$'
+    echo "$out_personal" | grep -q '^AWS_PROFILE=personal$'
+
+    out_work="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_work" | grep -q '^DEVELOPER_PROFILE=work$'
+    echo "$out_work" | grep -q '^AWS_PROFILE=arro-staging$'
+    echo "$out_work" | grep -q '^AWS_REGION=us-west-2$'
+
+    # folderOverrides must override AWS_PROFILE and export folder-scoped env vars
+    out_audit="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_audit" | grep -q '^DEVELOPER_PROFILE=work$'
+    echo "$out_audit" | grep -q '^AWS_PROFILE=arro-audit-role$'
+
+    audit_var="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" env | grep '^SECURITY_AUDIT_ACTIVE=')"
+    [ "$audit_var" = "SECURITY_AUDIT_ACTIVE=1" ]
+
+    # Runtime local.env overrides base profile defaults, while folderOverrides still win in folder scope
+    mkdir -p "$XDG_CONFIG_HOME/profiles/work"
+    cat > "$XDG_CONFIG_HOME/profiles/work/local.env" <<'EOF'
+    AWS_PROFILE=arro-observability
+    LOCAL_RUNTIME_MARKER=active
+    EOF
+
+    out_work_local="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_work_local" | grep -q '^AWS_PROFILE=arro-observability$'
+    local_marker="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" env | grep '^LOCAL_RUNTIME_MARKER=')"
+    [ "$local_marker" = "LOCAL_RUNTIME_MARKER=active" ]
+
+    out_audit_with_local="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_audit_with_local" | grep -q '^AWS_PROFILE=arro-audit-role$'
+
+    out_drive="$(cd "$HOME/.local/share/linkedin-profile-manager/career/sources/personal" && "${profileRouter}/bin/profile-router" --show-drive-account)"
+    [ "$out_drive" = "adamwt88@gmail.com" ]
+
+    touch "$out"
+  ''

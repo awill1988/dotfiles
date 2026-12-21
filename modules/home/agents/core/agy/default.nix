@@ -49,7 +49,9 @@ let
       colorScheme = "terminal";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
-        if config ? developer && config.developer ? baseline then
+        if config ? developer && (config.developer.resolvedBaseline or null) != null then
+          config.developer.resolvedBaseline.agents.permissions
+        else if config ? developer && config.developer ? baseline then
           config.developer.baseline.agents.permissions
         else
           permsLib.defaultPermissions
@@ -95,7 +97,9 @@ let
       colorScheme = "terminal";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
-        if config ? developer && config.developer.profiles ? work then
+        if config ? developer && config.developer.resolvedProfiles ? work then
+          config.developer.resolvedProfiles.work.agents.permissions
+        else if config ? developer && config.developer.profiles ? work then
           config.developer.profiles.work.agents.permissions
         else
           permsLib.defaultPermissions

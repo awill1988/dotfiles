@@ -1,4 +1,19 @@
 { lib }:
+let
+  workAwsProfiles = [
+    "arro-staging"
+    "arro-production"
+    "arro-observability"
+    "arro-audit-role"
+  ];
+  workAwsEnvPrefixes =
+    (map (p: "AWS_PROFILE=${p}") workAwsProfiles)
+    ++ [
+      "AWS_REGION=us-west-2"
+      "AWS_REGION=us-east-1"
+    ]
+    ++ (map (p: "AWS_PROFILE=${p} AWS_REGION=us-west-2") workAwsProfiles);
+in
 {
   # Layer 1: Global Baseline Defaults
   baseline = {
@@ -224,6 +239,36 @@
         provider = "anthropic";
         model = "anthropic/claude-3-7-sonnet";
         apiKeyEnvVar = "WORK_ANTHROPIC_API_KEY";
+      };
+      agents.permissions = {
+        filesystem.additionalDirectories = [ "~/.config/arro" ];
+        commands.allowedEnvPrefixes = lib.genAttrs [
+          "aws"
+          "aws-vault"
+          "pytest"
+          "snow"
+          "steampipe"
+          "terraform"
+          "tofu"
+          "trivy"
+          "uv"
+        ] (_: workAwsEnvPrefixes);
+        mcp.extraAllow = [
+          "atlassian/*"
+          "aws-docs/*"
+          "figma/*"
+          "google-docs/*"
+          "grafana/*"
+          "langfuse-production/*"
+          "langfuse-staging/*"
+          "linear/*"
+          "postgres/*"
+          "posthog/*"
+          "sentry/*"
+          "snowflake/*"
+          "temporal/*"
+          "vanta/*"
+        ];
       };
     };
 

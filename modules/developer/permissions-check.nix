@@ -16,6 +16,38 @@ let
     permsLib.toOpencodePermissionsJson permsLib.defaultPermissions
   );
 
+  claudeWorkJson = pkgs.writeText "claude-work-permissions-test.json" (
+    builtins.toJSON (
+      permsLib.toClaudePermissions {
+        commands = {
+          extraAllow = [ "galileo-connect *" ];
+          allowedEnvPrefixes = permsLib.defaultPermissions.commands.allowedEnvPrefixes // {
+            aws = [
+              "AWS_PROFILE=arro-staging"
+              "AWS_PROFILE=arro-production"
+              "AWS_PROFILE=arro-staging AWS_REGION=us-west-2"
+            ];
+            tofu = [
+              "AWS_PROFILE=arro-staging"
+              "AWS_PROFILE=arro-staging AWS_REGION=us-west-2"
+            ];
+            galileo-connect = [ "AWS_PROFILE=arro-staging" ];
+          };
+        };
+        mcp = {
+          extraAllow = [ "linear/*" ];
+        };
+        filesystem = {
+          additionalDirectories = [ "~/.config/arro" ];
+        };
+      }
+    )
+  );
+  wildcardRejected = !(builtins.tryEval (permsLib.validateExactEnvPrefix "AWS_PROFILE=*")).success;
+  hijackRejected = !(builtins.tryEval (permsLib.validateExactEnvPrefix "PYTHONPATH=/tmp/x")).success;
+  injectionRejected =
+    !(builtins.tryEval (permsLib.validateExactEnvPrefix "AWS_PROFILE=x sh -c evil")).success;
+
   verifyScript = pkgs.writeText "verify-agent-permissions.py" ''
     import ast
     import fnmatch
@@ -31,6 +63,7 @@ let
         pathlib.Path(sys.argv[4]).read_text(),
         object_pairs_hook=list,
     )
+    claude_work = json.loads(pathlib.Path(sys.argv[5]).read_text())
 
     # 1. AGY invariants & simulated engine (deny > ask > allow)
     for tier in ("allow", "ask", "deny"):
@@ -115,7 +148,7 @@ let
     ):
         assert agy_eval(deny_cmd) == "deny", f"AGY expected deny for {deny_cmd!r}, got {agy_eval(deny_cmd)}"
 
-    # 2. Claude invariants & simulated engine (deny > ask > allow)
+    # 2. Claude invariants, v2.1.353 validator checks & simulated engine (deny > ask > allow)
     for tier in ("allow", "ask", "deny"):
         assert tier in claude and len(claude[tier]) > 0, f"Claude missing {tier}"
 
@@ -126,14 +159,45 @@ let
         "Bash(tofu *)",
         "Bash(brew outdated)",
         "Bash(brew outdated *)",
-        "Bash(AWS_PROFILE=* aws *)",
-        "Bash(AWS_PROFILE=* tofu *)",
-        "Bash(MIX_ENV=* mix *)",
+        "Bash(MIX_ENV=test mix)",
+        "Bash(MIX_ENV=test mix *)",
+        "Bash(RAILS_ENV=test rspec *)",
         "Read(//nix/store/**)",
         "Read(//tmp/**)",
         "mcp__contextforge__*",
     ):
         assert expected in claude["allow"], f"Claude allow missing {expected}"
+
+    assert claude_work.get("additionalDirectories") == ["~/.config/arro"]
+    assert "mcp__linear__*" in claude_work["allow"]
+    assert "mcp__contextforge__*" in claude_work["allow"]
+    assert "Bash(AWS_PROFILE=arro-staging aws *)" in claude_work["allow"]
+    assert "Bash(AWS_PROFILE=arro-staging galileo-connect *)" in claude_work["allow"]
+
+    # Validate Claude Code v2.1.353 startup warning invariants across allow/ask/deny
+    env_assign_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+    for profile_label, doc in (("default", claude), ("work", claude_work)):
+        for tier in ("allow", "ask", "deny"):
+            for entry in doc[tier]:
+                assert ":*" not in entry, f"Legacy :* rule in {profile_label}.{tier}: {entry}"
+                if entry.startswith("Bash(") and entry.endswith(")"):
+                    inner = entry[len("Bash(") : -1]
+                    toks = inner.split(" ")
+                    idx = 0
+                    while idx < len(toks):
+                        m = env_assign_re.match(toks[idx])
+                        if not m:
+                            break
+                        assert "*" not in m.group(2), (
+                            f"Wildcard in env value ({profile_label}.{tier}) triggers Claude v2.1.353 warning: {entry}"
+                        )
+                        idx += 1
+                    if tier == "allow":
+                        rest = " ".join(toks[idx:])
+                        stripped = rest[:-2] if rest.endswith(" *") else (rest[:-1] if rest.endswith("*") else rest)
+                        assert "*" not in stripped, (
+                            f"Mid-command wildcard in allow rule ({profile_label}): {entry}"
+                        )
 
     for expected_deny in (
         "Read(~/.ssh/**)",
@@ -146,22 +210,65 @@ let
     for entry in claude["deny"]:
         assert "*.key/*" not in entry and "*.pem/*" not in entry, f"Claude malformed glob: {entry}"
 
-    def claude_bash_eval(cmd: str) -> str:
+    # Claude Code strips known-safe runtime env vars on allow rules, and strips ALL leading
+    # assignments on deny/ask rules.
+    CLAUDE_SAFE_ALLOW_ENV = {
+        "CARGO_TERM_COLOR",
+        "CGO_ENABLED",
+        "CI",
+        "FORCE_COLOR",
+        "GOARCH",
+        "GOOS",
+        "NODE_ENV",
+        "NO_COLOR",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONUNBUFFERED",
+        "RUST_BACKTRACE",
+        "RUST_LOG",
+        "TERM",
+        "TZ",
+    }
+
+    def strip_leading_env(cmd: str, only_safe: bool) -> str:
+        toks = cmd.split(" ")
+        idx = 0
+        while idx < len(toks):
+            m = env_assign_re.match(toks[idx])
+            if not m:
+                break
+            if only_safe and m.group(1) not in CLAUDE_SAFE_ALLOW_ENV:
+                break
+            idx += 1
+        return " ".join(toks[idx:]) if idx < len(toks) else cmd
+
+    def claude_bash_eval(cmd: str, doc=claude) -> str:
+        stripped_any = strip_leading_env(cmd, only_safe=False)
+        stripped_safe = strip_leading_env(cmd, only_safe=True)
         for tier in ("deny", "ask", "allow"):
-            for r in claude[tier]:
+            candidates = {cmd, stripped_safe} if tier == "allow" else {cmd, stripped_any}
+            for r in doc[tier]:
                 if r.startswith("Bash(") and r.endswith(")"):
                     pat = r[len("Bash(") : -1]
-                    if fnmatch.fnmatchcase(cmd, pat):
+                    if any(fnmatch.fnmatchcase(c, pat) for c in candidates):
                         return tier
         return "ask"
 
     assert claude_bash_eval('git commit -m "make tests pass now"') == "allow"
-    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu plan") == "allow"
-    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu apply") == "ask"
-    assert claude_bash_eval("AWS_PROFILE=arro-prod aws ec2 terminate-instances --instance-ids i-1") == "ask"
+    assert claude_bash_eval("NODE_ENV=test pnpm test") == "allow"
+    assert claude_bash_eval("RUST_LOG=debug cargo test") == "allow"
     assert claude_bash_eval("MIX_ENV=test mix test") == "allow"
+    assert claude_bash_eval("MIX_ENV=prod mix test") == "ask"
     assert claude_bash_eval("MIX_ENV=prod mix ecto.drop") == "ask"
+    assert claude_bash_eval("PYTHONPATH=/tmp/evil pytest") == "ask"
+    assert claude_bash_eval("FOO=bar rm -rf /") == "deny"
     assert claude_bash_eval("cat ~/.ssh/id_ed25519") == "deny"
+
+    # Work profile exact env prefixes approve intended commands while rejecting command injection
+    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu plan", claude_work) == "allow"
+    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu apply", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=arro-production aws ec2 terminate-instances --instance-ids i-1", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=unlisted-profile aws sts get-caller-identity", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=arro-staging sh -c evil aws", claude_work) == "ask"
 
     # 3. Codex Starlark syntax, deduplication & simulated engine (forbidden > prompt > allow)
     tree = ast.parse(codex_text)
@@ -250,12 +357,15 @@ let
     print("All cross-agent permission invariants verified.")
   '';
 in
+assert wildcardRejected;
+assert hijackRejected;
+assert injectionRejected;
 pkgs.runCommand "agent-permissions-contracts"
   {
     nativeBuildInputs = [ pkgs.python3 ];
   }
   ''
     export PYTHONDONTWRITEBYTECODE=1
-    python3 "${verifyScript}" "${agyJson}" "${claudeJson}" "${codexRules}" "${opencodeJson}"
+    python3 "${verifyScript}" "${agyJson}" "${claudeJson}" "${codexRules}" "${opencodeJson}" "${claudeWorkJson}"
     touch "$out"
   ''

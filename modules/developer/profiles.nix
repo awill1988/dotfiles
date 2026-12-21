@@ -175,31 +175,27 @@ let
 
     agents = {
       code = mkOption {
-        type = types.str;
-        default = "agy";
+        type = types.nullOr types.str;
+        default = null;
         description = "Agent CLI program launched when 'code' is activated (e.g. agy, claude, codex)";
       };
       continuousLoop = {
         enable = mkOption {
-          type = types.bool;
-          default = true;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Enable continuous agent loop for this profile";
         };
         allowedModels = mkOption {
-          type = types.listOf types.str;
-          default = [
-            "claude"
-            "codex"
-            "agy"
-          ];
+          type = types.nullOr (types.listOf types.str);
+          default = null;
           description = "Models permitted for continuous agent loops in this profile";
         };
       };
 
       claude = {
         enable = mkOption {
-          type = types.bool;
-          default = true;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Enable Claude configuration";
         };
         configDir = mkOption {
@@ -218,18 +214,18 @@ let
           description = "Global MCP servers to exclude";
         };
         effortLevel = mkOption {
-          type = types.str;
-          default = "medium";
+          type = types.nullOr types.str;
+          default = null;
           description = "Claude effort level";
         };
         enableOrganizationalMcp = mkOption {
-          type = types.bool;
-          default = false;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Enable Claude.ai organizational MCP servers";
         };
         disableAutoMode = mkOption {
-          type = types.bool;
-          default = true;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Completely disable auto-mode in Claude Code CLI";
         };
       };
@@ -252,8 +248,8 @@ let
       };
       agy = {
         enable = mkOption {
-          type = types.bool;
-          default = true;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Enable AGY configuration";
         };
         configDir = mkOption {
@@ -269,8 +265,8 @@ let
       };
       opencode = {
         enable = mkOption {
-          type = types.bool;
-          default = true;
+          type = types.nullOr types.bool;
+          default = null;
           description = "Enable OpenCode configuration";
         };
         configDir = mkOption {
@@ -279,18 +275,18 @@ let
           description = "Explicit custom config directory path for OpenCode";
         };
         provider = mkOption {
-          type = types.str;
-          default = "local";
+          type = types.nullOr types.str;
+          default = null;
           description = "LLM provider identifier (e.g. anthropic, local, openai)";
         };
         localEndpoint = mkOption {
-          type = types.str;
-          default = "http://localhost:11434/v1";
+          type = types.nullOr types.str;
+          default = null;
           description = "Local OpenAI-compatible API endpoint for offline execution";
         };
         model = mkOption {
-          type = types.str;
-          default = "ollama/qwen2.5-coder:32b";
+          type = types.nullOr types.str;
+          default = null;
           description = "Default model identifier";
         };
         apiKeyEnvVar = mkOption {
@@ -308,48 +304,83 @@ let
       permissions = {
         commands = {
           allow = mkOption {
-            type = types.listOf types.str;
-            default = permsLib.defaultPermissions.commands.allow;
-            description = "Allowed shell command patterns (e.g. 'aws *', 'git *', 'nix *')";
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement shell command allowlist (null inherits parent/defaultPermissions)";
           };
           ask = mkOption {
-            type = types.listOf types.str;
-            default = permsLib.defaultPermissions.commands.ask;
-            description = "Shell command patterns requiring interactive confirmation";
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement shell command ask list (null inherits parent/defaultPermissions)";
           };
           deny = mkOption {
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement shell command deny list (null inherits parent/defaultPermissions)";
+          };
+          extraAllow = mkOption {
             type = types.listOf types.str;
-            default = permsLib.defaultPermissions.commands.deny;
-            description = "Explicitly denied shell command patterns";
+            default = [ ];
+            description = "Additional allowed shell command patterns merged additively across inherited profiles";
+          };
+          extraAsk = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Additional ask-tier shell command patterns merged additively across inherited profiles";
+          };
+          extraDeny = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Additional denied shell command patterns merged additively across inherited profiles";
+          };
+          allowedEnvPrefixes = mkOption {
+            type = types.attrsOf (types.listOf types.str);
+            default = { };
+            description = "Per-binary exact VAR=VALUE inline environment prefixes permitted in Claude Bash allow rules";
           };
         };
         mcp = {
           allow = mkOption {
-            type = types.listOf types.str;
-            default = permsLib.defaultPermissions.mcp.allow;
-            description = "Allowed MCP tools (<server>/<tool> or <server>/*)";
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement MCP tool allowlist (null inherits parent/defaultPermissions)";
           };
           deny = mkOption {
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement MCP tool deny list (null inherits parent/defaultPermissions)";
+          };
+          extraAllow = mkOption {
             type = types.listOf types.str;
-            default = permsLib.defaultPermissions.mcp.deny;
-            description = "Explicitly denied MCP tools (<server>/<tool> or <server>/*)";
+            default = [ ];
+            description = "Additional allowed MCP tools (<server>/<tool> or <server>/*) merged additively";
+          };
+          extraDeny = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+            description = "Additional denied MCP tools (<server>/<tool> or <server>/*) merged additively";
           };
         };
         filesystem = {
           allowRead = mkOption {
-            type = types.listOf types.str;
-            default = permsLib.defaultPermissions.filesystem.allowRead;
-            description = "Allowed filesystem read paths";
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement allowed filesystem read paths (null inherits parent/defaultPermissions)";
           };
           allowWrite = mkOption {
-            type = types.listOf types.str;
-            default = permsLib.defaultPermissions.filesystem.allowWrite;
-            description = "Allowed filesystem write paths";
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement allowed filesystem write paths (null inherits parent/defaultPermissions)";
           };
           sensitive = mkOption {
+            type = types.nullOr (types.listOf types.str);
+            default = null;
+            description = "Replacement sensitive filesystem paths (null inherits parent/defaultPermissions)";
+          };
+          additionalDirectories = mkOption {
             type = types.listOf types.str;
-            default = permsLib.defaultPermissions.filesystem.sensitive;
-            description = "Sensitive filesystem paths requiring explicit user permission";
+            default = [ ];
+            description = "Additional directories granted to Claude Code across this profile";
           };
         };
       };
@@ -484,6 +515,12 @@ in
       type = types.attrsOf folder_override_submodule;
       default = { };
       description = "Per-folder overrides extending profiles or baseline.";
+    };
+
+    resolvedBaseline = mkOption {
+      type = types.nullOr types.anything;
+      default = null;
+      description = "Fully resolved baseline configuration with concrete defaults and permissions.";
     };
 
     resolvedProfiles = mkOption {
