@@ -1802,6 +1802,7 @@ def render_markdown(
     duplicates: list[dict[str, Any]] | None = None,
     category: str = "all",
     stale_days: int = 90,
+    claude_audit: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = []
     lines.append("# Flake Package Usage Audit")
@@ -1940,6 +1941,440 @@ def render_markdown(
             )
         lines.append("")
 
+    if claude_audit is not None and category in {"all", "claude"}:
+        lines.append(render_claude_audit_markdown(claude_audit))
+
+    return "\n".join(lines)
+
+
+CLAUDE_ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+CLAUDE_CREDENTIAL_KEY_RE = re.compile(
+    r"(?:^|_)(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|ACCESS_KEY|SECRET_KEY|API_KEY|APIKEY|AUTH_TOKEN|PRIVATE_KEY|PGPASSWORD)(?:$|_)",
+    re.IGNORECASE,
+)
+CLAUDE_URI_CRED_RE = re.compile(r"[a-z0-9+.-]+://[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+CLAUDE_SAFE_ALLOW_ENV = frozenset(
+    {
+        "CARGO_TERM_COLOR",
+        "CGO_ENABLED",
+        "CI",
+        "FORCE_COLOR",
+        "GOARCH",
+        "GOOS",
+        "NODE_ENV",
+        "NO_COLOR",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONUNBUFFERED",
+        "RUST_BACKTRACE",
+        "RUST_LOG",
+        "TERM",
+        "TZ",
+    }
+)
+
+
+@dataclasses.dataclass
+class ClaudeRuleIssue:
+    path: str
+    tier: str
+    kind: str
+    rule_preview: str
+    is_local_file: bool
+
+
+def redact_rule_secrets(rule: str) -> str:
+    redacted = CLAUDE_URI_CRED_RE.sub("<scheme>://<redacted>@", rule)
+
+    def _mask_token(tok: str) -> str:
+        m = CLAUDE_ENV_ASSIGN_RE.match(tok)
+        if m and CLAUDE_CREDENTIAL_KEY_RE.search(m.group(1)):
+            return f"{m.group(1)}=<redacted>"
+        return tok
+
+    if redacted.startswith("Bash(") and redacted.endswith(")"):
+        inner = redacted[5:-1]
+        toks = inner.split(" ")
+        masked = [_mask_token(t) for t in toks]
+        redacted = f"Bash({' '.join(masked)})"
+    if len(redacted) > 140:
+        redacted = redacted[:137] + "..."
+    return redacted.replace("\n", "\\n")
+
+
+def _strip_claude_leading_env(cmd: str, only_safe: bool) -> str:
+    toks = cmd.split(" ")
+    idx = 0
+    while idx < len(toks):
+        m = CLAUDE_ENV_ASSIGN_RE.match(toks[idx])
+        if not m:
+            break
+        if only_safe and m.group(1) not in CLAUDE_SAFE_ALLOW_ENV:
+            break
+        idx += 1
+    return " ".join(toks[idx:]) if idx < len(toks) else cmd
+
+
+def is_redundant_with_profile_permissions(rule: str, profile_perms: dict[str, Any] | None) -> bool:
+    if not profile_perms or not isinstance(profile_perms, dict):
+        return False
+    allow_list = profile_perms.get("allow", [])
+    ask_list = profile_perms.get("ask", [])
+    deny_list = profile_perms.get("deny", [])
+    if rule in allow_list:
+        return True
+    if rule.startswith("mcp__"):
+        for pat in deny_list:
+            if pat.startswith("mcp__") and fnmatch_case(rule, pat):
+                return False
+        for pat in ask_list:
+            if pat.startswith("mcp__") and fnmatch_case(rule, pat):
+                return False
+        return any(pat.startswith("mcp__") and fnmatch_case(rule, pat) for pat in allow_list)
+    if rule.startswith("Bash(") and rule.endswith(")"):
+        cmd = rule[5:-1]
+        if any(op in cmd for op in ("*", "&&", "||", ";", "|", "\n", "`", "$(")):
+            return False
+        stripped_any = _strip_claude_leading_env(cmd, only_safe=False)
+        stripped_safe = _strip_claude_leading_env(cmd, only_safe=True)
+        for tier, rules in (("deny", deny_list), ("ask", ask_list), ("allow", allow_list)):
+            candidates = {cmd, stripped_safe} if tier == "allow" else {cmd, stripped_any}
+            for pat_rule in rules:
+                if pat_rule.startswith("Bash(") and pat_rule.endswith(")"):
+                    pat = pat_rule[5:-1]
+                    if any(fnmatch_case(c, pat) for c in candidates):
+                        return tier == "allow"
+    return False
+
+
+def fnmatch_case(value: str, pattern: str) -> bool:
+    import fnmatch
+
+    return fnmatch.fnmatchcase(value, pattern)
+
+
+def classify_claude_rule_issues(
+    rule: str,
+    tier: str,
+    is_local_file: bool,
+    profile_perms: dict[str, Any] | None = None,
+) -> list[str]:
+    kinds: list[str] = []
+    if not isinstance(rule, str):
+        return ["non_string_rule"]
+    if ":*" in rule:
+        kinds.append("legacy_colon_star")
+    if "\\(" in rule or "\\)" in rule:
+        kinds.append("ambiguous_escaped_parens")
+    if CLAUDE_URI_CRED_RE.search(rule):
+        kinds.append("inline_credential")
+
+    if rule.startswith("Bash(") and rule.endswith(")"):
+        inner = rule[5:-1]
+        toks = inner.split(" ")
+        idx = 0
+        while idx < len(toks):
+            m = CLAUDE_ENV_ASSIGN_RE.match(toks[idx])
+            if not m:
+                break
+            key, val = m.group(1), m.group(2)
+            if "*" in val and tier == "allow":
+                kinds.append("env_wildcard_value")
+            if CLAUDE_CREDENTIAL_KEY_RE.search(key) and val and val != "*":
+                kinds.append("inline_credential")
+            idx += 1
+
+        rest = " ".join(toks[idx:])
+        if tier == "allow":
+            stripped = rest[:-2] if rest.endswith(" *") else (rest[:-1] if rest.endswith("*") else rest)
+            if "*" in stripped and not is_local_file:
+                kinds.append("mid_command_wildcard")
+            elif "*" in stripped and is_local_file:
+                # Flag option wildcards (e.g. --profile * or --flag=*) in local files too
+                if re.search(r"--[A-Za-z0-9_-]+(?:=|\s+)\*", stripped):
+                    kinds.append("mid_command_wildcard")
+            first_bin = toks[idx] if idx < len(toks) else ""
+            if first_bin == "rm" and ("*" in rest or "-rf" in toks[idx:] or "-f" in toks[idx:]):
+                kinds.append("destructive_rm_allow")
+            if is_local_file and (
+                "\n" in inner
+                or len(inner) > 160
+                or any(sep in inner for sep in (" && ", " || ", "; ", " | "))
+            ):
+                kinds.append("compound_one_off_command")
+
+    if tier == "allow" and is_local_file and is_redundant_with_profile_permissions(rule, profile_perms):
+        kinds.append("redundant_with_profile")
+
+    # Deduplicate while preserving order
+    deduped: list[str] = []
+    for k in kinds:
+        if k not in deduped:
+            deduped.append(k)
+    return deduped
+
+
+def discover_claude_settings_files(home: Path) -> list[Path]:
+    candidates: list[Path] = [
+        home / ".claude" / "settings.json",
+        home / ".claude" / "settings.local.json",
+        home / ".config" / "claude" / "settings.json",
+        home / ".config" / "claude-secondary" / "settings.json",
+    ]
+    profiles_root = home / ".config" / "profiles"
+    if profiles_root.is_dir():
+        candidates.extend(sorted(profiles_root.glob("*/claude/settings.json")))
+        candidates.extend(sorted(profiles_root.glob("*/permissions.local.json")))
+    projects_root = home / "projects"
+    if projects_root.is_dir():
+        for depth_glob in (
+            "*/.claude/settings.json",
+            "*/.claude/settings.local.json",
+            "*/*/.claude/settings.json",
+            "*/*/.claude/settings.local.json",
+        ):
+            candidates.extend(sorted(projects_root.glob(depth_glob)))
+
+    seen: set[str] = set()
+    result: list[Path] = []
+    for p in candidates:
+        if not p.is_file():
+            continue
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            result.append(p)
+    return result
+
+
+def _load_profile_perms_for_path(path: Path, home: Path) -> dict[str, Any] | None:
+    arro_root = home / "projects" / "arro"
+    try:
+        is_arro = path.resolve().is_relative_to(arro_root.resolve()) if arro_root.exists() else False
+    except ValueError:
+        is_arro = False
+    cfg_file = (
+        home / ".config" / "claude-secondary" / "settings.json"
+        if is_arro
+        else home / ".claude" / "settings.json"
+    )
+    if cfg_file.is_file():
+        try:
+            doc = json.loads(cfg_file.read_text(encoding="utf-8"))
+            perms = doc.get("permissions")
+            if isinstance(perms, dict):
+                return perms
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def audit_all_claude_settings(
+    home: Path,
+    files: list[Path] | None = None,
+    profile_perms_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    targets = files if files is not None else discover_claude_settings_files(home)
+    issues: list[ClaudeRuleIssue] = []
+    files_scanned = 0
+    parse_errors: list[dict[str, str]] = []
+
+    for path in targets:
+        files_scanned += 1
+        is_local = path.name.endswith(".local.json")
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            parse_errors.append({"path": str(path), "error": str(exc)})
+            continue
+        if not isinstance(doc, dict):
+            continue
+        perms = doc.get("permissions", doc if path.name == "permissions.local.json" else None)
+        if not isinstance(perms, dict):
+            continue
+        prof_perms = (
+            profile_perms_override
+            if profile_perms_override is not None
+            else (_load_profile_perms_for_path(path, home) if is_local else None)
+        )
+        for tier in ("allow", "ask", "deny"):
+            rules = perms.get(tier, [])
+            if not isinstance(rules, list):
+                continue
+            for rule in rules:
+                rule_kinds = classify_claude_rule_issues(
+                    rule, tier=tier, is_local_file=is_local, profile_perms=prof_perms
+                )
+                for kind in rule_kinds:
+                    issues.append(
+                        ClaudeRuleIssue(
+                            path=str(path),
+                            tier=tier,
+                            kind=kind,
+                            rule_preview=redact_rule_secrets(str(rule)),
+                            is_local_file=is_local,
+                        )
+                    )
+
+    by_kind = dict(Counter(i.kind for i in issues))
+    by_file = dict(Counter(i.path for i in issues))
+    return {
+        "files_scanned": files_scanned,
+        "issue_count": len(issues),
+        "by_kind": by_kind,
+        "by_file": by_file,
+        "parse_errors": parse_errors,
+        "issues": [dataclasses.asdict(i) for i in issues],
+    }
+
+
+PRUNABLE_LOCAL_ISSUE_KINDS = frozenset(
+    {
+        "ambiguous_escaped_parens",
+        "compound_one_off_command",
+        "destructive_rm_allow",
+        "env_wildcard_value",
+        "inline_credential",
+        "legacy_colon_star",
+        "mid_command_wildcard",
+        "redundant_with_profile",
+    }
+)
+
+
+def sanitize_claude_local_settings(
+    home: Path,
+    files: list[Path] | None = None,
+    profile_perms_override: dict[str, Any] | None = None,
+    apply: bool = False,
+    backup_root: Path | None = None,
+) -> dict[str, Any]:
+    targets = [
+        p
+        for p in (files if files is not None else discover_claude_settings_files(home))
+        if p.name == "settings.local.json"
+    ]
+    ts = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    b_root = backup_root or (home / ".local" / "state" / "claude-settings-audit" / "backups" / ts)
+    file_reports: list[dict[str, Any]] = []
+    total_removed = 0
+
+    for path in targets:
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+            doc = json.loads(raw_text)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(doc, dict) or not isinstance(doc.get("permissions"), dict):
+            continue
+        perms = doc["permissions"]
+        allow_rules = perms.get("allow")
+        if not isinstance(allow_rules, list):
+            continue
+
+        prof_perms = (
+            profile_perms_override
+            if profile_perms_override is not None
+            else _load_profile_perms_for_path(path, home)
+        )
+        kept: list[str] = []
+        removed_reasons: Counter[str] = Counter()
+        seen_kept: set[str] = set()
+
+        for rule in allow_rules:
+            if not isinstance(rule, str):
+                removed_reasons["non_string_rule"] += 1
+                continue
+            kinds = classify_claude_rule_issues(
+                rule, tier="allow", is_local_file=True, profile_perms=prof_perms
+            )
+            prunable = [k for k in kinds if k in PRUNABLE_LOCAL_ISSUE_KINDS]
+            if prunable:
+                for k in prunable:
+                    removed_reasons[k] += 1
+            else:
+                if rule not in seen_kept:
+                    kept.append(rule)
+                    seen_kept.add(rule)
+
+        removed_count = len(allow_rules) - len(kept)
+        if removed_count <= 0:
+            continue
+        total_removed += removed_count
+        backup_file: str | None = None
+
+        if apply:
+            rel_parts = path.resolve().parts[1:]
+            dest_backup = b_root.joinpath(*rel_parts)
+            dest_backup.parent.mkdir(parents=True, exist_ok=True)
+            dest_backup.write_text(raw_text, encoding="utf-8")
+            dest_backup.chmod(0o600)
+            backup_file = str(dest_backup)
+
+            new_doc = dict(doc)
+            new_perms = dict(perms)
+            new_perms["allow"] = kept
+            new_doc["permissions"] = new_perms
+            tmp = path.with_name(".settings.local.json.tmp")
+            tmp.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(path)
+
+        file_reports.append(
+            {
+                "path": str(path),
+                "before_allow": len(allow_rules),
+                "after_allow": len(kept),
+                "removed": removed_count,
+                "reasons": dict(removed_reasons),
+                "backup": backup_file,
+            }
+        )
+
+    return {
+        "applied": apply,
+        "backup_root": str(b_root) if (apply and total_removed > 0) else None,
+        "files_modified": len(file_reports),
+        "total_rules_removed": total_removed,
+        "files": file_reports,
+    }
+
+
+def render_claude_audit_markdown(claude_audit: dict[str, Any]) -> str:
+    lines: list[str] = []
+    lines.append(
+        f"## Claude Settings Hygiene ({claude_audit['issue_count']} findings across {claude_audit['files_scanned']} files)"
+    )
+    lines.append("")
+    if claude_audit["issue_count"] == 0 and not claude_audit["parse_errors"]:
+        lines.append("No Claude permission rule warnings, credential leaks, or local sprawl detected.")
+        lines.append("")
+        return "\n".join(lines)
+
+    if claude_audit["by_kind"]:
+        lines.append("| Finding Kind | Count |")
+        lines.append("|---|---:|")
+        for kind, count in sorted(claude_audit["by_kind"].items(), key=lambda kv: (-kv[1], kv[0])):
+            lines.append(f"| `{kind}` | {count} |")
+        lines.append("")
+
+    if claude_audit["by_file"]:
+        lines.append("| Settings File | Findings |")
+        lines.append("|---|---:|")
+        for fpath, count in sorted(claude_audit["by_file"].items(), key=lambda kv: (-kv[1], kv[0])):
+            lines.append(f"| `{fpath}` | {count} |")
+        lines.append("")
+
+    non_redundant = [i for i in claude_audit["issues"] if i["kind"] != "redundant_with_profile"]
+    if non_redundant:
+        lines.append("### Sample Actionable Rule Findings (Redacted)")
+        lines.append("")
+        lines.append("| File | Tier | Kind | Rule Preview |")
+        lines.append("|---|---|---|---|")
+        for item in non_redundant[:40]:
+            safe_rule = item["rule_preview"].replace("|", "\\|").replace("`", "'")
+            lines.append(f"| `{item['path']}` | `{item['tier']}` | `{item['kind']}` | `{safe_rule}` |")
+        lines.append("")
+
     return "\n".join(lines)
 
 
@@ -1948,14 +2383,17 @@ def render_json(
     history_meta: dict[str, Any],
     unmanaged: list[dict[str, Any]],
     duplicates: list[dict[str, Any]] | None = None,
+    claude_audit: dict[str, Any] | None = None,
 ) -> str:
-    payload = {
+    payload: dict[str, Any] = {
         "history": history_meta,
         "summary": dict(Counter(r.classification for r in records)),
         "duplicates": duplicates or [],
         "packages": [dataclasses.asdict(r) for r in records],
         "unmanaged_commands": unmanaged,
     }
+    if claude_audit is not None:
+        payload["claude_settings_audit"] = claude_audit
     return json.dumps(payload, indent=2, sort_keys=True)
 
 
@@ -2052,9 +2490,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--category",
-        choices=("all", "bloat", "stale", "indirect", "direct", "gui"),
+        choices=("all", "bloat", "stale", "indirect", "direct", "gui", "claude"),
         default="all",
         help="Filter Markdown report sections (default: all)",
+    )
+    p.add_argument(
+        "--claude-only",
+        action="store_true",
+        help="Run only the Claude settings permission/hygiene audit (skips Nix and Homebrew evaluation)",
+    )
+    p.add_argument(
+        "--sanitize-claude-local",
+        action="store_true",
+        help="Prune unsafe, credential-bearing, malformed, and redundant entries from .claude/settings.local.json files (dry-run unless --apply is set)",
+    )
+    p.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write changes (with mode-0600 backups) when --sanitize-claude-local is specified",
     )
     p.add_argument(
         "--stale-days",
@@ -2100,12 +2553,50 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
+    home = Path.home()
+    if args.claude_only or args.sanitize_claude_local:
+        audit_res = audit_all_claude_settings(home)
+        sanitize_res = (
+            sanitize_claude_local_settings(home, apply=args.apply)
+            if args.sanitize_claude_local
+            else None
+        )
+        if args.format == "json":
+            payload: dict[str, Any] = {"claude_settings_audit": audit_res}
+            if sanitize_res is not None:
+                payload["claude_local_sanitization"] = sanitize_res
+            output_text = json.dumps(payload, indent=2, sort_keys=True)
+        else:
+            parts = [render_claude_audit_markdown(audit_res)]
+            if sanitize_res is not None:
+                mode = "Applied" if sanitize_res["applied"] else "Dry-Run"
+                parts.append(
+                    f"## Claude `settings.local.json` Sanitization ({mode}: "
+                    f"{sanitize_res['total_rules_removed']} rules across {sanitize_res['files_modified']} files)\n"
+                )
+                if sanitize_res["backup_root"]:
+                    parts.append(f"- Backup directory: `{sanitize_res['backup_root']}`\n")
+                if sanitize_res["files"]:
+                    parts.append("| File | Before | After | Removed | Breakdown |")
+                    parts.append("|---|---:|---:|---:|---|")
+                    for item in sanitize_res["files"]:
+                        reasons = ", ".join(f"`{k}`={v}" for k, v in sorted(item["reasons"].items()))
+                        parts.append(
+                            f"| `{item['path']}` | {item['before_allow']} | {item['after_allow']} | {item['removed']} | {reasons} |"
+                        )
+                    parts.append("")
+            output_text = "\n".join(parts)
+        if args.output:
+            args.output.write_text(output_text, encoding="utf-8")
+        else:
+            sys.stdout.write(output_text)
+        return 0
+
     repo = args.repo.expanduser().resolve()
     if not (repo / "flake.nix").is_file():
         print(f"error: flake.nix not found in {repo}", file=sys.stderr)
         return 2
 
-    home = Path.home()
     now_ts = int(dt.datetime.now(tz=dt.timezone.utc).timestamp())
     since_ts = parse_since_arg(args.since, now_ts)
 
@@ -2170,6 +2661,7 @@ def main(argv: list[str] | None = None) -> int:
 
     unmanaged = compute_unmanaged_commands(records, shell_stats, aliases, functions)
     duplicates = find_duplicate_packages(records)
+    claude_audit = audit_all_claude_settings(home)
     date_range = f"{_fmt_ts(min_ts)} to {_fmt_ts(max_ts)}" if min_ts and max_ts else "untimestamped"
     history_meta = {
         "shell_entries": len(shell_entries),
@@ -2181,7 +2673,13 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     if args.format == "json":
-        output_text = render_json(records, history_meta, unmanaged, duplicates=duplicates)
+        output_text = render_json(
+            records,
+            history_meta,
+            unmanaged,
+            duplicates=duplicates,
+            claude_audit=claude_audit,
+        )
     elif args.format == "csv":
         output_text = render_csv(records)
     else:
@@ -2192,6 +2690,7 @@ def main(argv: list[str] | None = None) -> int:
             duplicates=duplicates,
             category=args.category,
             stale_days=args.stale_days,
+            claude_audit=claude_audit,
         )
 
     if args.output:

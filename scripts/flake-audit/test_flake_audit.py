@@ -247,5 +247,99 @@ class TestAliasesFunctionsAndClassification(unittest.TestCase):
         self.assertIn("unused-bloat,brew", csv_text)
 
 
+class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
+    def test_detects_v2_1_353_rule_hazards_and_redacts_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            global_cfg = home / ".config" / "claude-secondary" / "settings.json"
+            global_cfg.parent.mkdir(parents=True)
+            global_cfg.write_text(
+                json.dumps(
+                    {
+                        "permissions": {
+                            "allow": [
+                                "Bash(git *)",
+                                "Bash(aws *)",
+                                "Bash(AWS_PROFILE=* aws *)",
+                                "mcp__linear__*",
+                            ],
+                            "ask": ["Bash(aws * terminate-*)"],
+                            "deny": ["Bash(rm -rf /)"],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            proj_tracked = home / "projects" / "arro" / "svc" / ".claude" / "settings.json"
+            proj_tracked.parent.mkdir(parents=True)
+            proj_tracked.write_text(
+                json.dumps(
+                    {
+                        "permissions": {
+                            "allow": [
+                                "Bash(AWS_REGION=us-west-2 aws --profile * ec2 describe-instances *)",
+                                "Bash(psql:*)",
+                            ]
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            proj_local = home / "projects" / "arro" / "svc" / ".claude" / "settings.local.json"
+            proj_local.write_text(
+                json.dumps(
+                    {
+                        "permissions": {
+                            "allow": [
+                                "WebSearch",
+                                "mcp__linear__get_issue",
+                                "Bash(git status)",
+                                "Bash(rm -f artifacts/*login-timeout*)",
+                                'Bash(DB_URL="postgres://dbuser:supersecret@127.0.0.1:5432/db" go test ./...)',
+                                "Bash(AWS_ACCESS_KEY_ID=mykey AWS_SECRET_ACCESS_KEY=topsecret aws s3 ls)",
+                                "Bash(./query.sh \"SELECT COUNT\\(*\\) FROM t\" | head -n 5)",
+                            ]
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            audit = fa.audit_all_claude_settings(home)
+            self.assertGreaterEqual(audit["by_kind"].get("env_wildcard_value", 0), 1)
+            self.assertGreaterEqual(audit["by_kind"].get("mid_command_wildcard", 0), 1)
+            self.assertGreaterEqual(audit["by_kind"].get("legacy_colon_star", 0), 1)
+            self.assertGreaterEqual(audit["by_kind"].get("destructive_rm_allow", 0), 1)
+            self.assertGreaterEqual(audit["by_kind"].get("inline_credential", 0), 2)
+            self.assertGreaterEqual(audit["by_kind"].get("ambiguous_escaped_parens", 0), 1)
+            self.assertGreaterEqual(audit["by_kind"].get("redundant_with_profile", 0), 2)
+
+            serialized = json.dumps(audit)
+            self.assertNotIn("supersecret", serialized)
+            self.assertNotIn("topsecret", serialized)
+
+            # Dry-run does not mutate settings.local.json
+            dry = fa.sanitize_claude_local_settings(home, apply=False)
+            self.assertFalse(dry["applied"])
+            self.assertEqual(dry["total_rules_removed"], 6)
+            self.assertEqual(
+                len(json.loads(proj_local.read_text(encoding="utf-8"))["permissions"]["allow"]),
+                7,
+            )
+
+            # Apply backs up original file with 0600 mode and leaves only clean non-redundant rules
+            backup_dir = home / "backups"
+            applied = fa.sanitize_claude_local_settings(home, apply=True, backup_root=backup_dir)
+            self.assertTrue(applied["applied"])
+            self.assertEqual(applied["files_modified"], 1)
+            cleaned = json.loads(proj_local.read_text(encoding="utf-8"))
+            self.assertEqual(cleaned["permissions"]["allow"], ["WebSearch"])
+            backup_path = Path(applied["files"][0]["backup"])
+            self.assertTrue(backup_path.is_file())
+            self.assertEqual(backup_path.stat().st_mode & 0o777, 0o600)
+
+
 if __name__ == "__main__":
     unittest.main()
