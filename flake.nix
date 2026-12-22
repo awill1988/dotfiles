@@ -32,6 +32,11 @@
       flake = false;
     };
 
+    ava-mcp = {
+      url = "github:awill1988/ava-mcp";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     stylix = {
       url = "github:danth/stylix/release-25.11";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -326,14 +331,7 @@
         drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
-        ava-mcp =
-          let
-            pkgs = import inputs.nixpkgs { inherit system; };
-          in
-          pkgs.runCommand "ava-mcp-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-            python3 -m unittest discover -s ${./modules/home/agents/agent-tools/contextforge/scripts} -p 'test_ava_mcp.py' -v
-            touch "$out"
-          '';
+        ava-mcp = inputs.ava-mcp.checks.${system}.tests;
         flake-audit =
           let
             pkgs = import inputs.nixpkgs { inherit system; };
@@ -417,6 +415,7 @@
       };
 
       overlays = (import ./overlays) // {
+        ava-mcp = inputs.ava-mcp.overlays.default;
         rust-overlay = inputs.rust-overlay.overlays.default;
         pkgs-unstable = _: prev: {
           pkgs-unstable = import inputs.nixpkgs-unstable {

@@ -67,6 +67,11 @@ in
     work = {
       identity.email = "adam@arrofinance.com";
       pathPrefixes = [ "~/projects/arro" ];
+      env = {
+        AVA_MCP_PERIMETER = "https://staff.arrofinance.io";
+        AVA_MCP_PROBE_PATH = "/ops/grafana/api/health";
+        AVA_MCP_FIREFOX_PROFILE = "arrofinance.com";
+      };
       # read by the arro claude plugin; $HOME rather than ~ so it expands on every shell
       sessionEnv = {
         ARRO_ENGINEERING_PATH = "$HOME/projects/arro/arro-engineering";

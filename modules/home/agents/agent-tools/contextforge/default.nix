@@ -233,25 +233,6 @@ let
     destination = "/bin/contextforge-postgres-mcp";
   };
 
-  ava_mcp_py = pkgs.writeText "ava-mcp.py" (builtins.readFile ./scripts/ava_mcp.py);
-
-  ava_mcp = pkgs.writeTextFile {
-    name = "ava-mcp";
-    text = ''
-      #!${pkgs.bash}/bin/bash
-      set -euo pipefail
-      export PATH="${
-        lib.makeBinPath [
-          pkgs.python3
-          pkgs.uv
-        ]
-      }:$PATH"
-      exec ${pkgs.python3}/bin/python3 "${ava_mcp_py}" "$@"
-    '';
-    executable = true;
-    destination = "/bin/ava-mcp";
-  };
-
   temporal_mcp_ssm_py = pkgs.writeText "temporal-mcp-ssm.py" (
     builtins.readFile ./scripts/temporal_mcp_ssm.py
   );
@@ -361,7 +342,7 @@ let
             pkgs.pkg-config
             pkgs.drawio-mcp
             pkgs.fivetran-mcp-server
-            ava_mcp
+            pkgs.ava-mcp
             temporal_mcp_ssm
             postgres_mcp
             windows_dev_mcp
@@ -560,7 +541,7 @@ in
     home.packages = [
       client_wrapper
       sync_script
-      ava_mcp
+      pkgs.ava-mcp
       temporal_mcp_ssm
       postgres_mcp
       windows_dev_mcp
