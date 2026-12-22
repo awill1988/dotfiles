@@ -32,11 +32,12 @@
   };
   nix.gc.options = "--delete-older-than 7d";
 
-  # scheduled store optimisation (hard-link dedup). kept separate from the
-  # build-time auto-optimise-store path, which is intentionally disabled
-  # above because it slows every store add.
-  nix.optimise.automatic = true;
-  nix.optimise.interval = {
+  # scheduled store optimisation (hard-link dedup). disabled on darwin because
+  # /nix/store/.links accumulates 400k+ entries in one case-insensitive APFS
+  # directory, triggering O(N^2) _CFBundleCreate directory scans in syspolicyd
+  # that block tccd and WindowServer past the 70s watchdog timeout.
+  nix.optimise.automatic = !pkgs.stdenv.isDarwin;
+  nix.optimise.interval = lib.mkIf (!pkgs.stdenv.isDarwin) {
     Weekday = 0;
     Hour = 4;
     Minute = 0;

@@ -19,6 +19,11 @@ in
   };
 
   system = {
+    activationScripts.postActivation.text = ''
+      touch /nix/.metadata_never_index
+      /usr/bin/mdutil -i off -d /nix >/dev/null 2>&1 || true
+    '';
+
     defaults.LaunchServices.LSQuarantine = false;
 
     defaults.NSGlobalDomain = {
