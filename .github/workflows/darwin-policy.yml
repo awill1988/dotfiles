@@ -1,0 +1,21 @@
+name: macOS Policy
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Check pinned Darwin modules and posture reporting
+        run: nix build --impure --no-link --file system/darwin/ci.nix

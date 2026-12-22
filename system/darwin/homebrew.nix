@@ -52,8 +52,14 @@ in
   '';
 
   homebrew.enable = true;
-  homebrew.onActivation.autoUpdate = true;
   homebrew.global.brewfile = true;
+
+  # brew reads this after sudo switches to the prefix owner during activation.
+  # Shell exports alone do not cover that clean environment.
+  environment.etc."homebrew/brew.env".text = ''
+    HOMEBREW_NO_ANALYTICS=1
+    HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY=1
+  '';
 
   homebrew.brews = [
     "cocoapods"

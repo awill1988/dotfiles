@@ -132,6 +132,9 @@ All identity details, profiles, machine definitions, and path overrides are decl
 
 ## Validation & Formatting
 
+macOS policy, posture reporting, activation checks, and rollback are documented
+in [macOS policy](docs/macos.md).
+
 ```bash
 # Format all Nix files
 nix fmt

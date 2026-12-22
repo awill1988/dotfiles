@@ -285,86 +285,96 @@
         users-primaryUser = import ./modules/users.nix;
       };
 
-      checks = forAllSystems (system: {
-        savior = import ./modules/home/agents/orchestration/savior/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          home_config =
-            if system == "aarch64-darwin" then
-              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
-            else
-              self.homeConfigurations.wsl-debian-personal.config;
-        };
-        agent-permissions = import ./modules/developer/permissions-check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-        };
-        developer-profiles = import ./modules/developer/profiles-check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          home_config =
-            if system == "aarch64-darwin" then
-              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
-            else
-              self.homeConfigurations.wsl-debian-personal.config;
-        };
-        claude-mcp = import ./modules/developer/mcp-check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          home_config =
-            if system == "aarch64-darwin" then
-              self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
-            else
-              self.homeConfigurations.wsl-debian-personal.config;
-        };
-        git-signing = import ./modules/home/vcs/git/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-        };
-        agent-prompts = import ./modules/home/agents/orchestration/agent-prompts/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          prompts_src = inputs.prompts;
-        };
-        hold-up = import ./modules/home/agents/orchestration/hold-up/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          hold_up_src = inputs.hold-up;
-        };
-        whip-it = import ./modules/home/agents/orchestration/whip-it/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          whip_it_src = inputs.whip-it;
-        };
-        drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-        };
-        contextforge =
-          let
-            pkgs = import inputs.nixpkgs {
-              inherit system;
-              inherit (nixpkgsConfig) config overlays;
-            };
-          in
-          import ./modules/home/agents/agent-tools/contextforge/check.nix {
-            inherit pkgs;
+      checks = forAllSystems (
+        system:
+        {
+          savior = import ./modules/home/agents/orchestration/savior/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
             home_config =
               if system == "aarch64-darwin" then
                 self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
               else
                 self.homeConfigurations.wsl-debian-personal.config;
-            gateway_venv = pkgs.contextforge-gateway-env;
           };
-        upgrade-catalog = import ./modules/home/upgrade-catalog-check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-          catalog = self.upgradeCatalog.${system};
-          repo_root = self;
-        };
-        agent-mux = import ./modules/home/agents/orchestration/agent-mux/check.nix {
-          pkgs = import inputs.nixpkgs { inherit system; };
-        };
-        ava-mcp = inputs.ava-mcp.checks.${system}.tests;
-        flake-audit =
-          let
+          agent-mux = import ./modules/home/agents/orchestration/agent-mux/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
-          in
-          pkgs.runCommand "flake-audit-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-            python3 -m unittest discover -s ${./scripts/flake-audit} -p 'test_*.py' -v
-            touch "$out"
-          '';
-      });
+          };
+          agent-permissions = import ./modules/developer/permissions-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+          };
+          developer-profiles = import ./modules/developer/profiles-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
+          claude-mcp = import ./modules/developer/mcp-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
+          git-signing = import ./modules/home/vcs/git/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+          };
+          agent-prompts = import ./modules/home/agents/orchestration/agent-prompts/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            prompts_src = inputs.prompts;
+          };
+          hold-up = import ./modules/home/agents/orchestration/hold-up/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            hold_up_src = inputs.hold-up;
+          };
+          whip-it = import ./modules/home/agents/orchestration/whip-it/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            whip_it_src = inputs.whip-it;
+          };
+          drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+          };
+          contextforge =
+            let
+              pkgs = import inputs.nixpkgs {
+                inherit system;
+                inherit (nixpkgsConfig) config overlays;
+              };
+            in
+            import ./modules/home/agents/agent-tools/contextforge/check.nix {
+              inherit pkgs;
+              home_config =
+                if system == "aarch64-darwin" then
+                  self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+                else
+                  self.homeConfigurations.wsl-debian-personal.config;
+              gateway_venv = pkgs.contextforge-gateway-env;
+            };
+          upgrade-catalog = import ./modules/home/upgrade-catalog-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            catalog = self.upgradeCatalog.${system};
+            repo_root = self;
+          };
+          ava-mcp = inputs.ava-mcp.checks.${system}.tests;
+          flake-audit =
+            let
+              pkgs = import inputs.nixpkgs { inherit system; };
+            in
+            pkgs.runCommand "flake-audit-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              python3 -m unittest discover -s ${./scripts/flake-audit} -p 'test_*.py' -v
+              touch "$out"
+            '';
+        }
+        // optionalAttrs (system == "aarch64-darwin") {
+          darwin-policy = import ./system/darwin/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            darwin_config = self.darwinConfigurations.macbook-personal.config;
+            bootstrap_config = self.darwinConfigurations.bootstrap-arm.config;
+          };
+        }
+      );
 
       homeManagerModules = {
         home-config-files = import ./home/config-files.nix;
