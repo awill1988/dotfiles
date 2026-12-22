@@ -187,9 +187,27 @@ function atomic_text([string]$path, [string]$text) {
     $temporary = Join-Path $parent ([IO.Path]::GetRandomFileName())
     try {
         [IO.File]::WriteAllText($temporary, $text, [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, $null) }
+        # PowerShell 5.1 converts an ordinary null argument to an empty .NET string.
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $path) }
     } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}
+
+function restore_config([string]$path, $saved) {
+    $parent = [IO.Path]::GetDirectoryName($path)
+    assert_no_reparse $parent
+    if (Test-Path -LiteralPath $path) { assert_no_reparse $path }
+    if ($saved.config_state -eq 'present') {
+        $bytes = [Convert]::FromBase64String($saved.config_bytes)
+        $temporary = Join-Path $parent ([IO.Path]::GetRandomFileName())
+        try {
+            [IO.File]::WriteAllBytes($temporary, $bytes)
+            if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+            else { [IO.File]::Move($temporary, $path) }
+        } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+    } elseif ($saved.config_state -eq 'absent') {
+        if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+    } else { throw 'invalid saved configuration state' }
 }
 
 Export-ModuleMember -Function *

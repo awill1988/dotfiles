@@ -12,23 +12,25 @@ Import-Module (Join-Path $PSScriptRoot 'policy.psm1') -Force -DisableNameCheckin
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $profile_path = [Environment]::GetFolderPath('UserProfile')
 $config_path = Join-Path $profile_path '.wslconfig'
-assert_distro $DistroName
-$wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
-$version_text = (& $wsl --version) -join "`n"
-if ($LASTEXITCODE -ne 0 -or $version_text -notmatch '(\d+\.\d+\.\d+)') { throw 'cannot establish Store WSL version' }
-$wsl_version = [version]$Matches[1]
-$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
-# One supported capability floor keeps NAT and mirrored profiles equally verifiable.
-if ($build -lt 22621 -or $wsl_version -lt [version]'2.0.9') { throw 'Windows 11 22H2 and WSL 2.0.9 or later are required' }
-$computer = Get-CimInstance -ClassName Win32_ComputerSystem
-$processors = @(Get-CimInstance -ClassName Win32_Processor | ForEach-Object { $_.NumberOfLogicalProcessors } |
-    Measure-Object -Sum)[0].Sum
-$changes = host_changes $NetworkMode $computer.TotalPhysicalMemory $processors
-$current = if (Test-Path -LiteralPath $config_path) {
-    assert_no_reparse $config_path
-    [IO.File]::ReadAllText($config_path)
-} else { '' }
-$desired = patch_ini $current $changes
+if ($Operation -in @('plan','apply','inspect')) {
+    assert_distro $DistroName
+    $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+    $version_text = (& $wsl --version) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $version_text -notmatch '(\d+\.\d+\.\d+)') { throw 'cannot establish Store WSL version' }
+    $wsl_version = [version]$Matches[1]
+    $build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+    # One supported capability floor keeps NAT and mirrored profiles equally verifiable.
+    if ($build -lt 22621 -or $wsl_version -lt [version]'2.0.9') { throw 'Windows 11 22H2 and WSL 2.0.9 or later are required' }
+    $computer = Get-CimInstance -ClassName Win32_ComputerSystem
+    $processors = @(Get-CimInstance -ClassName Win32_Processor | ForEach-Object { $_.NumberOfLogicalProcessors } |
+        Measure-Object -Sum)[0].Sum
+    $changes = host_changes $NetworkMode $computer.TotalPhysicalMemory $processors
+    $current = if (Test-Path -LiteralPath $config_path) {
+        assert_no_reparse $config_path
+        [IO.File]::ReadAllText($config_path)
+    } else { '' }
+    $desired = patch_ini $current $changes
+}
 
 switch ($Operation) {
     'plan' { $desired; break }
@@ -42,6 +44,10 @@ switch ($Operation) {
             $saved.config_state = 'present'
             $saved.config_bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($config_path))
         }
+        # Retain user-level recovery code locally even if the WSL VM cannot start.
+        foreach ($name in @('host.ps1', 'policy.psm1')) {
+            atomic_text (Join-Path $Snapshot $name) ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name)))
+        }
         atomic_text $snapshot_path ($saved | ConvertTo-Json)
         atomic_text $config_path $desired
         'host configuration saved; explicitly shut down WSL when all distro workloads may be stopped'
@@ -54,18 +60,7 @@ switch ($Operation) {
         $saved = [IO.File]::ReadAllText($snapshot_path) | ConvertFrom-Json
         if ($saved.schema_version -ne 1 -or $saved.sid -ne $sid -or $saved.distro -cne $DistroName -or
             $saved.machine -cne [Environment]::MachineName) { throw 'snapshot identity mismatch' }
-        if ($saved.config_state -eq 'present') {
-            $bytes = [Convert]::FromBase64String($saved.config_bytes)
-            # Preserve the original encoding and bytes during recovery.
-            $temporary = Join-Path $profile_path ([IO.Path]::GetRandomFileName())
-            try {
-                [IO.File]::WriteAllBytes($temporary, $bytes)
-                if (Test-Path -LiteralPath $config_path) { [IO.File]::Replace($temporary, $config_path, $null) }
-                else { [IO.File]::Move($temporary, $config_path) }
-            } finally { if (Test-Path -LiteralPath $temporary) { [IO.File]::Delete($temporary) } }
-        } elseif ($saved.config_state -eq 'absent') {
-            if (Test-Path -LiteralPath $config_path) { [IO.File]::Delete($config_path) }
-        } else { throw 'invalid saved configuration state' }
+        restore_config $config_path $saved
         'host file restored; explicitly restart WSL and verify effective behavior'
     }
     'devices' { usb_state (usbipd_path) | Select-Object InstanceId, BusId, Description, PersistedGuid }

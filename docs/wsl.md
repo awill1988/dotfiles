@@ -73,6 +73,12 @@ the distro must match its exact WSL 2 registration. The snapshot path is
 explicit and its parent must exist on local Windows storage. Backups retain
 original `.wslconfig` bytes or its prior absence. A private Windows ACL limits
 snapshot access to that user, Administrators, and SYSTEM.
+Host restore validates snapshot identity and permissions without parsing the
+current INI or requiring working WSL networking/version discovery.
+The host snapshot also retains user-level recovery scripts on Windows storage.
+If WSL cannot start, invoke the snapshot's `host.ps1` directly from ordinary
+Windows PowerShell with `-DistroName Debian -Operation restore -Snapshot <path>`;
+use the exact distro name originally selected. No elevation is required.
 
 `bootstrap` merges only `/etc/wsl.conf`: native systemd, generated DNS,
 Windows interoperability/PATH, and the configured Linux default user. Linux

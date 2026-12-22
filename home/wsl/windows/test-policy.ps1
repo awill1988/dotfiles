@@ -62,6 +62,15 @@ if ($env:OS -eq 'Windows_NT') {
         atomic_text (Join-Path $temporary 'example') 'original'
         atomic_text (Join-Path $temporary 'example') 'replacement'
         equal ([IO.File]::ReadAllText((Join-Path $temporary 'example'))) 'replacement'
+        $config_path = Join-Path $temporary 'example'
+        $saved = @{ config_state = 'present'; config_bytes = [Convert]::ToBase64String([byte[]]@(255,0,10)) }
+        restore_config $config_path $saved
+        equal ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config_path))) $saved.config_bytes
+        rejects { restore_config $config_path @{ config_state = 'present'; config_bytes = 'broken!' } }
+        equal ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config_path))) $saved.config_bytes
+        restore_config $config_path @{ config_state = 'absent' }
+        restore_config $config_path @{ config_state = 'absent' }
+        equal ([IO.File]::Exists($config_path)) $false
         rejects { assert_admin_path $temporary }
         rejects { private_directory $temporary $sid }
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force } }
