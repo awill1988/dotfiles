@@ -191,7 +191,7 @@ let
           max_entries: 1000
   '';
 
-  mcp_servers_source = ../../../../../mcp-servers.toml;
+  mcp_servers_source = ../../../../../home/config/contextforge/mcp-servers.toml;
 
   qgis_mcp_plugin_src = "${
     pkgs.fetchFromGitHub {

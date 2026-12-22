@@ -53,7 +53,7 @@ All stages are idempotent. Subsequent rebuilds skip directory creation and serve
 
 ## MCP server definitions
 
-Servers are defined once in `mcp-servers.toml` at the repository root and deployed to `~/.config/contextforge/mcp-servers.toml` via `xdg.configFile`. After a rebuild, run:
+Servers are defined in [`home/config/contextforge/mcp-servers.toml`](../../../../../home/config/contextforge/mcp-servers.toml) and deployed to `~/.config/contextforge/mcp-servers.toml` via `xdg.configFile`. After a rebuild, run:
 
 ```bash
 contextforge-mcp-sync
