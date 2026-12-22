@@ -21,13 +21,13 @@ jobs:
         run: nix build --impure --no-link --file home/wsl/ci.nix
   windows:
     runs-on: windows-latest
-    strategy:
-      matrix:
-        shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test policy, parser, private snapshots, and atomic updates
-        shell: ${{ matrix.shell }}
+      - name: Test Windows PowerShell 5.1 policy and snapshots
+        shell: powershell
+        run: ./home/wsl/windows/test-policy.ps1
+      - name: Test PowerShell 7 policy and snapshots
+        shell: pwsh
         run: ./home/wsl/windows/test-policy.ps1
