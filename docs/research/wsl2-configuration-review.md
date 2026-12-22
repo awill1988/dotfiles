@@ -6,7 +6,7 @@ Keep Debian with standalone Home Manager. Manage Windows host settings and
 Debian root settings through explicit, backed-up operations. Use mirrored
 networking with Windows firewall, Hyper-V firewall, DNS tunneling and proxy
 integration. Budget one-third of host RAM and half its logical processors;
-do not copy workstation-specific limits. See [the rollout](../docs/wsl.md).
+do not copy workstation-specific limits. See [the rollout](../wsl.md).
 
 ## Public references
 

@@ -266,5 +266,5 @@ on the WSL host; macOS cannot locally build an `x86_64-linux` closure without
 an authorized Linux builder. The CI policy evaluation is deliberately minimal
 and cannot establish success of the complete developer profile.
 
-See [the public-repository review](../research/wsl2-configuration-review.md)
+See [the public-repository review](research/wsl2-configuration-review.md)
 for source pins and rejected configuration patterns.

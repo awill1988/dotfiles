@@ -92,7 +92,7 @@ in
           declaration_paths = [
             "overlays/drawio-mcp.nix"
             "modules/home/agents/agent-tools/default.nix"
-            "mcp-servers.toml"
+            "home/config/contextforge/mcp-servers.toml"
           ];
           probe = {
             kind = "cli-help";
@@ -106,7 +106,7 @@ in
           declaration_paths = [
             "overlays/github-mcp-server.nix"
             "modules/home/agents/agent-tools/default.nix"
-            "mcp-servers.toml"
+            "home/config/contextforge/mcp-servers.toml"
           ];
           probe = {
             kind = "cli-help";
