@@ -106,5 +106,9 @@ in
             '';
       };
     };
+
+    # nix-darwin manages gpg-agent via org.nixos.gnupg-agent; Home Manager's
+    # launchd unit passes systemd --supervised without LISTEN_FDS and crash-loops.
+    launchd.agents.gpg-agent.enable = mkIf pkgs.stdenv.isDarwin (mkForce false);
   };
 }
