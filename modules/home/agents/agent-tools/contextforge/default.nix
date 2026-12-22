@@ -537,6 +537,60 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    upgrade.targets.contextforge = gateway_venv.passthru.upgrade // {
+      declaration_paths = [
+        "overlays/contextforge-gateway.nix"
+        "modules/home/agents/agent-tools/contextforge/default.nix"
+        "modules/home/agents/agent-tools/contextforge/pyproject/pyproject.toml"
+        "modules/home/agents/agent-tools/contextforge/pyproject/uv.lock"
+      ];
+      runtime_config_paths = [
+        "~/.config/contextforge/gateway.env"
+        "~/.config/contextforge/plugins.yaml"
+        "~/.config/contextforge/mcp-servers.toml"
+      ];
+      vendored_artifacts = [
+        {
+          local_path = "modules/home/agents/agent-tools/contextforge/plugins/cached_tool_result.py";
+          upstream_path = "plugins/cached_tool_result/cached_tool_result.py";
+          notes = "Local LRU eviction (OrderedDict + max_entries + optional ttl=0) preserved across upgrades.";
+        }
+        {
+          local_path = "modules/home/agents/agent-tools/contextforge/plugins/response_cache_by_prompt.py";
+          upstream_path = "plugins/response_cache_by_prompt/response_cache_by_prompt.py";
+          notes = "Local LRU eviction with optional ttl=0 preserved across upgrades.";
+        }
+      ];
+      probe = {
+        kind = "python-pydantic-settings";
+        binaries = [
+          "mcpgw-wrapper"
+          "contextforge-mcp-sync"
+        ];
+        settings_module = "mcpgateway.config:Settings,cpex.framework.settings:PluginsSettings";
+        python_env_path = builtins.unsafeDiscardStringContext "${gateway_venv}";
+        health_url = "http://${cfg.host}:${toString cfg.port}/health";
+      };
+      policy = {
+        release_channel = "stable_only";
+        telemetry = "lockdown";
+        dev_mode = "disabled";
+        mutable_config = "managed_readonly";
+      };
+      verification = {
+        flake_checks = [
+          "contextforge"
+          "claude-mcp"
+          "upgrade-catalog"
+        ];
+        smoke_commands = [
+          "mcpgw-diag"
+          "mcpgw-status"
+          "mcpgw-bridges"
+        ];
+      };
+    };
+
     # 1. client wrapper on PATH
     home.packages = [
       client_wrapper

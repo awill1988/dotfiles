@@ -331,6 +331,11 @@
         drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
+        upgrade-catalog = import ./modules/home/upgrade-catalog-check.nix {
+          pkgs = import inputs.nixpkgs { inherit system; };
+          catalog = self.upgradeCatalog.${system};
+          repo_root = self;
+        };
         ava-mcp = inputs.ava-mcp.checks.${system}.tests;
         flake-audit =
           let
@@ -401,8 +406,9 @@
         home-vcs-git = import ./modules/home/vcs/git;
         home-hardware-karabiner = import ./modules/home/hardware/karabiner;
 
-        # Developer Profile Engine
+        # Developer Profile Engine & Upgrade Registry
         home-developer-profiles = import ./modules/home/developer/profiles.nix;
+        home-upgrade-registry = import ./modules/home/upgrade-registry.nix;
 
         home-user-info =
           { lib, ... }:
@@ -413,6 +419,14 @@
               }).options.users.primaryUser;
           };
       };
+
+      upgradeCatalog = forAllSystems (
+        system:
+        if system == "aarch64-darwin" then
+          self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}.upgrade.targets
+        else
+          self.homeConfigurations.wsl-debian-personal.config.upgrade.targets
+      );
 
       overlays = (import ./overlays) // {
         ava-mcp = inputs.ava-mcp.overlays.default;

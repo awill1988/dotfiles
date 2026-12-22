@@ -57,6 +57,24 @@ in
       runHook postInstall
     '';
 
+    passthru.upgrade = {
+      display_name = "Google Antigravity CLI";
+      purpose = "Primary coding agent orchestrator CLI";
+      tags = [
+        "agents"
+        "ai-agents"
+        "agy"
+      ];
+      update_strategy = "nix-overlay-github";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "google-antigravity/antigravity-cli";
+        tag_prefix = "";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = {
       description = "Google Antigravity CLI (agy)";
       homepage = "https://antigravity.google";

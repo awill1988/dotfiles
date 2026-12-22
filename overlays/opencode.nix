@@ -65,6 +65,24 @@ in
             runHook postInstall
           '';
 
+          passthru.upgrade = {
+            display_name = "OpenCode CLI (Local Offline Stub)";
+            purpose = "Offline local-LLM coding agent wrapper";
+            tags = [
+              "agents"
+              "ai-agents"
+              "opencode"
+            ];
+            update_strategy = "local-stub";
+            pinned_version = version;
+            upstream = {
+              ecosystem = "local";
+              repo = "sst/opencode";
+              tag_prefix = "v";
+              changelog_paths = [ "CHANGELOG.md" ];
+            };
+          };
+
           meta = with prev.lib; {
             description = "OpenCode AI Agent CLI (Offline-First)";
             homepage = "https://github.com/opencode-ai/opencode";

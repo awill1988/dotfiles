@@ -46,6 +46,25 @@ in
       runHook postInstall
     '';
 
+    passthru.upgrade = {
+      display_name = "GitHub MCP Server";
+      purpose = "GitHub repository and PR API MCP server";
+      tags = [
+        "mcp-servers"
+        "mcp"
+        "agent-tools"
+        "github-mcp-server"
+      ];
+      update_strategy = "nix-overlay-github";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "github/github-mcp-server";
+        tag_prefix = "v";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = with final.lib; {
       description = "GitHub MCP Server for AI assistants";
       homepage = "https://github.com/github/github-mcp-server";

@@ -283,6 +283,40 @@ in
       CASCADE_DEFAULT_MODEL_OVERRIDE = "gemini-4-carbon-medium";
     };
 
+    upgrade.targets.agy = pkgs.agy.passthru.upgrade // {
+      declaration_paths = [
+        "overlays/agy.nix"
+        "modules/home/agents/core/agy/default.nix"
+      ];
+      runtime_config_paths = [
+        "~/.config/antigravity/settings.json"
+        "~/.config/antigravity-restricted/settings.json"
+        "~/.gemini/antigravity-cli/settings.json"
+      ];
+      probe = {
+        kind = "binary-surface";
+        binaries = [
+          "agy"
+        ];
+      };
+      policy = {
+        release_channel = "stable_only";
+        telemetry = "lockdown";
+        dev_mode = "safe_auto_enable";
+        mutable_config = "prune_stale";
+      };
+      verification = {
+        flake_checks = [
+          "developer-profiles"
+          "agent-permissions"
+          "upgrade-catalog"
+        ];
+        smoke_commands = [
+          "agy --version"
+        ];
+      };
+    };
+
     programs.zsh.shellAliases = {
       g = "agy";
       gemini = "agy";

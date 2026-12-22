@@ -27,11 +27,51 @@ let
           overlay
         ]
       );
+  gateway_env = pythonSet.mkVirtualEnv "contextforge-gateway-env" {
+    mcp-contextforge-gateway = [ ];
+    fastmcp-remote = [ ];
+  };
 in
 {
   # install only the real packages, not the dummy contextforge-nix wrapper
-  contextforge-gateway-env = pythonSet.mkVirtualEnv "contextforge-gateway-env" {
-    mcp-contextforge-gateway = [ ];
-    fastmcp-remote = [ ];
+  contextforge-gateway-env = gateway_env // {
+    passthru = (gateway_env.passthru or { }) // {
+      upgrade = {
+        display_name = "ContextForge MCP Gateway";
+        purpose = "Local MCP aggregation gateway, stdio bridge supervisor, and remote proxy";
+        tags = [
+          "contextforge"
+          "mcp-gateway"
+          "mcp"
+          "agent-tools"
+        ];
+        update_strategy = "uv2nix-pyproject";
+        pinned_version = pythonSet.mcp-contextforge-gateway.version;
+        upstream = {
+          ecosystem = "pypi";
+          repo = "IBM/mcp-context-forge";
+          tag_prefix = "v";
+          changelog_paths = [ "CHANGELOG.md" ];
+          packages = [
+            {
+              name = "mcp-contextforge-gateway";
+              ecosystem = "pypi";
+              pinned_version = pythonSet.mcp-contextforge-gateway.version;
+              repo = "IBM/mcp-context-forge";
+              tag_prefix = "v";
+              changelog_paths = [ "CHANGELOG.md" ];
+            }
+            {
+              name = "fastmcp-remote";
+              ecosystem = "pypi";
+              pinned_version = pythonSet.fastmcp-remote.version;
+              repo = "PrefectHQ/fastmcp";
+              tag_prefix = "v";
+              changelog_paths = [ "CHANGELOG.md" ];
+            }
+          ];
+        };
+      };
+    };
   };
 }

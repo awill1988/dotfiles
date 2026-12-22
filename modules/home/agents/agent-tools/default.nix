@@ -74,5 +74,72 @@ in
       ++ (optional cfg.enableFivetranMcp pkgs.fivetran-mcp-server)
       ++ (optional cfg.enableGithubMcp pkgs.github-mcp-server)
       ++ (optional cfg.enableHarness2 pkgs.harness2);
+
+    upgrade.targets =
+      (optionalAttrs cfg.enableDrawioMcp {
+        drawio-mcp = pkgs.drawio-mcp.passthru.upgrade // {
+          declaration_paths = [
+            "overlays/drawio-mcp.nix"
+            "modules/home/agents/agent-tools/default.nix"
+            "mcp-servers.toml"
+          ];
+          probe = {
+            kind = "cli-help";
+            binaries = [ "drawio-mcp" ];
+          };
+          verification.flake_checks = [ "upgrade-catalog" ];
+        };
+      })
+      // (optionalAttrs cfg.enableGithubMcp {
+        github-mcp-server = pkgs.github-mcp-server.passthru.upgrade // {
+          declaration_paths = [
+            "overlays/github-mcp-server.nix"
+            "modules/home/agents/agent-tools/default.nix"
+            "mcp-servers.toml"
+          ];
+          probe = {
+            kind = "cli-help";
+            binaries = [ "github-mcp-server" ];
+          };
+          verification.flake_checks = [ "upgrade-catalog" ];
+        };
+      })
+      // (optionalAttrs cfg.enableFivetranMcp {
+        fivetran-mcp-server = pkgs.fivetran-mcp-server.passthru.upgrade // {
+          declaration_paths = [
+            "overlays/fivetran-mcp-server.nix"
+            "modules/home/agents/agent-tools/default.nix"
+          ];
+          probe = {
+            kind = "none";
+            binaries = [ "fivetran-mcp-server" ];
+          };
+          verification.flake_checks = [ "upgrade-catalog" ];
+        };
+      })
+      // {
+        temporal-mcp = pkgs.temporal-mcp.passthru.upgrade // {
+          declaration_paths = [
+            "overlays/temporal-mcp.nix"
+            "modules/home/agents/agent-tools/contextforge/default.nix"
+          ];
+          probe = {
+            kind = "cli-help";
+            binaries = [ "temporal-mcp" ];
+          };
+          verification.flake_checks = [ "upgrade-catalog" ];
+        };
+        blender-mcp = pkgs.blender-mcp.passthru.upgrade // {
+          declaration_paths = [
+            "overlays/blender-mcp.nix"
+            "modules/home/agents/agent-tools/blender-mcp/default.nix"
+          ];
+          probe = {
+            kind = "none";
+            binaries = [ "blender-mcp" ];
+          };
+          verification.flake_checks = [ "upgrade-catalog" ];
+        };
+      };
   };
 }

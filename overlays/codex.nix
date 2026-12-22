@@ -55,6 +55,24 @@ in
       runHook postInstall
     '';
 
+    passthru.upgrade = {
+      display_name = "OpenAI Codex CLI";
+      purpose = "Interactive coding agent CLI";
+      tags = [
+        "agents"
+        "ai-agents"
+        "codex"
+      ];
+      update_strategy = "nix-overlay-github";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "openai/codex";
+        tag_prefix = "rust-v";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = with final.lib; {
       description = "OpenAI Codex CLI (prebuilt binary)";
       homepage = "https://github.com/openai/codex";

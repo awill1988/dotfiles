@@ -101,6 +101,24 @@ in
         --set DO_NOT_TRACK 1
     '';
 
+    passthru.upgrade = {
+      display_name = "Claude Code CLI";
+      purpose = "Interactive coding agent CLI";
+      tags = [
+        "agents"
+        "ai-agents"
+        "claude"
+      ];
+      update_strategy = "nix-overlay-github";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "anthropics/claude-code";
+        tag_prefix = "v";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = with prev.lib; {
       description = "Claude Code CLI (native binary)";
       homepage = "https://github.com/anthropics/claude-code";

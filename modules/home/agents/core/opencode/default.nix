@@ -98,6 +98,35 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    upgrade.targets.opencode = base_package.passthru.upgrade // {
+      declaration_paths = [
+        "overlays/opencode.nix"
+        "modules/home/agents/core/opencode/default.nix"
+      ];
+      runtime_config_paths = [
+        "~/.config/opencode/opencode.json"
+      ];
+      probe = {
+        kind = "cli-help";
+        binaries = [
+          "opencode"
+        ];
+      };
+      policy = {
+        release_channel = "stable_only";
+        telemetry = "lockdown";
+        dev_mode = "disabled";
+        mutable_config = "prune_stale";
+      };
+      verification = {
+        flake_checks = [
+          "developer-profiles"
+          "upgrade-catalog"
+        ];
+        smoke_commands = [ ];
+      };
+    };
+
     programs.opencode.package = lib.mkForce opencode_wrapper;
 
     home.file.".local/bin/opencode" = {

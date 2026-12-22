@@ -34,6 +34,24 @@ in
       addon = "${src}/addon.py";
       pythonEnv = python;
       inherit src version;
+      upgrade = {
+        display_name = "Blender MCP Server";
+        purpose = "Blender 3D scene automation MCP server";
+        tags = [
+          "mcp-servers"
+          "mcp"
+          "agent-tools"
+          "blender-mcp"
+        ];
+        update_strategy = "nix-overlay-github";
+        pinned_version = version;
+        upstream = {
+          ecosystem = "github";
+          repo = "ahujasid/blender-mcp";
+          tag_prefix = "v";
+          changelog_paths = [ ];
+        };
+      };
     };
   });
 }

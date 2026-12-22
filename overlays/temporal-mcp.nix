@@ -45,6 +45,25 @@ in
       runHook postInstall
     '';
 
+    passthru.upgrade = {
+      display_name = "Temporal MCP Server";
+      purpose = "Temporal workflow inspection MCP server";
+      tags = [
+        "mcp-servers"
+        "mcp"
+        "agent-tools"
+        "temporal-mcp"
+      ];
+      update_strategy = "nix-overlay-github";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "temporalio/temporal-mcp";
+        tag_prefix = "v";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = with final.lib; {
       description = "Official Temporal Model Context Protocol (MCP) server";
       homepage = "https://github.com/temporalio/temporal-mcp";

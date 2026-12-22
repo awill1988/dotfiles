@@ -139,6 +139,43 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    upgrade.targets.claude = base_package.passthru.upgrade // {
+      declaration_paths = [
+        "overlays/claude.nix"
+        "modules/home/agents/core/claude/default.nix"
+      ];
+      runtime_config_paths = [
+        "~/.config/claude/settings.json"
+        "~/.config/claude/.claude.json"
+        "~/.config/claude-secondary/settings.json"
+        "~/.config/claude-secondary/.claude.json"
+      ];
+      probe = {
+        kind = "binary-surface";
+        binaries = [
+          "claude"
+          "claude-secondary"
+        ];
+      };
+      policy = {
+        release_channel = "stable_only";
+        telemetry = "lockdown";
+        dev_mode = "safe_auto_enable";
+        mutable_config = "prune_stale";
+      };
+      verification = {
+        flake_checks = [
+          "claude-mcp"
+          "developer-profiles"
+          "agent-permissions"
+          "upgrade-catalog"
+        ];
+        smoke_commands = [
+          "claude --version"
+        ];
+      };
+    };
+
     home.packages = [
       claude_wrapper
       claude_secondary_wrapper

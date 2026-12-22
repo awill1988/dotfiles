@@ -130,6 +130,39 @@ in
       programs.codex.enable = lib.mkDefault true;
     }
     (lib.mkIf cfg.enable {
+      upgrade.targets.codex = pkgs.codex.passthru.upgrade // {
+        declaration_paths = [
+          "overlays/codex.nix"
+          "modules/home/agents/core/codex/default.nix"
+          "modules/home/agents/core/codex/config.toml"
+        ];
+        runtime_config_paths = [
+          "~/.config/codex/config.toml"
+        ];
+        probe = {
+          kind = "binary-surface";
+          binaries = [
+            "codex"
+          ];
+        };
+        policy = {
+          release_channel = "stable_only";
+          telemetry = "lockdown";
+          dev_mode = "safe_auto_enable";
+          mutable_config = "prune_stale";
+        };
+        verification = {
+          flake_checks = [
+            "developer-profiles"
+            "agent-permissions"
+            "upgrade-catalog"
+          ];
+          smoke_commands = [
+            "codex --version"
+          ];
+        };
+      };
+
       programs.codex.package = lib.mkDefault pkgs.codex;
       home.sessionVariables.CODEX_HOME = lib.mkDefault codex_config_dir;
 

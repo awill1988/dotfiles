@@ -18,6 +18,25 @@ in
     npmDepsHash = "sha256-ufgxe7zCTUU06IROtrTd5+lrqXHaNNqip8Oe/ZQsZ6Q=";
     dontNpmBuild = true;
 
+    passthru.upgrade = {
+      display_name = "draw.io MCP Server";
+      purpose = "Diagram creation and editing MCP server";
+      tags = [
+        "mcp-servers"
+        "mcp"
+        "agent-tools"
+        "drawio-mcp"
+      ];
+      update_strategy = "nix-overlay-npm";
+      pinned_version = version;
+      upstream = {
+        ecosystem = "github";
+        repo = "jgraph/drawio-mcp";
+        tag_prefix = "v";
+        changelog_paths = [ "CHANGELOG.md" ];
+      };
+    };
+
     meta = with final.lib; {
       description = "Official draw.io MCP server for diagram creation and editing";
       homepage = "https://github.com/jgraph/drawio-mcp";
