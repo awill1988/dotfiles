@@ -93,7 +93,7 @@ class PostureTests(unittest.TestCase):
     def test_json_output_and_exit_status(self):
         for status, expected_code in (("pass", 0), ("fail", 1), ("unknown", 2)):
             output = io.StringIO()
-            report = {"status": status, "evidence": "unmodified"}
+            report = {"status": status, "checks": [], "observations": []}
             with self.subTest(status=status), redirect_stdout(output), patch(
                 "platform.system", return_value="Darwin"
             ), patch("posture.collect_report", return_value=report):
@@ -133,7 +133,10 @@ class PostureTests(unittest.TestCase):
 
     def test_missing_listeners_output_is_not_a_clean_scan(self):
         report = posture.collect_report(
-            "owner", "owner", lambda command: posture.CommandResult(1, "")
+            "owner",
+            "owner",
+            lambda command: posture.CommandResult(1, ""),
+            detail="diagnostic",
         )
         self.assertEqual(report["status"], "unknown")
         self.assertTrue(

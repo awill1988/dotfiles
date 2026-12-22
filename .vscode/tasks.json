@@ -44,6 +44,20 @@
       "problemMatcher": []
     },
     {
+      "label": "Run: macOS posture diagnostics",
+      "type": "process",
+      "command": "./result/sw/bin/darwin-posture",
+      "args": ["--detail", "diagnostic", "--format", "json"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Prepare: macOS policy recovery",
+      "type": "process",
+      "command": "./result/sw/bin/darwin-policy-recovery",
+      "args": ["prepare", "${env:HOME}/.local/state/darwin-policy/${input:policySnapshot}"],
+      "problemMatcher": []
+    },
+    {
       "label": "Test: macOS policy",
       "type": "shell",
       "command": "nix build --no-link .#checks.aarch64-darwin.darwin-policy",
@@ -55,6 +69,14 @@
       "type": "shell",
       "command": "/usr/bin/time -l ./result/sw/bin/darwin-posture --format json",
       "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "policySnapshot",
+      "type": "promptString",
+      "description": "Recovery snapshot name (use a new name for each rollout)",
+      "default": "pre-switch"
     }
   ]
 }

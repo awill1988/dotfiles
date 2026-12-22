@@ -8,13 +8,9 @@ import os
 import platform
 import pwd
 import re
-import subprocess
 
 
-@dataclass(frozen=True)
-class CommandResult:
-    returncode: int
-    output: str
+from native import CommandResult, run_command, read_display_sleep, read_ssh_state
 
 
 @dataclass(frozen=True)
@@ -113,7 +109,7 @@ PROBES = (
         r"1",
     ),
     Probe(
-        "automatic_macos_updates",
+        "macos_installation_preference",
         (
             DEFAULTS,
             "read",
@@ -123,15 +119,28 @@ PROBES = (
         r"1",
         r"0",
     ),
-    Probe(
-        "remote_login",
-        ("/usr/sbin/systemsetup", "-getremotelogin"),
-        r"Remote Login: Off",
-        r"Remote Login: On",
+    *(
+        Probe(
+            name,
+            (DEFAULTS, "read", "/Library/Preferences/com.apple.SoftwareUpdate", key),
+            r"1",
+            r"0",
+        )
+        for name, key in (
+            ("update_checks_preference", "AutomaticCheckEnabled"),
+            ("update_download_preference", "AutomaticDownload"),
+            ("security_data_preference", "ConfigDataInstall"),
+            ("security_updates_preference", "CriticalUpdateInstall"),
+        )
     ),
 )
 
 OBSERVATIONS = (
+    (
+        "firewall_exceptions",
+        (FIREWALL, "--listapps"),
+        "existing exceptions require review",
+    ),
     (
         "tcp_listeners",
         ("/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN"),
@@ -145,23 +154,6 @@ OBSERVATIONS = (
 )
 
 
-def run_command(command):
-    environment = dict(os.environ, LC_ALL="C", LANG="C")
-    try:
-        result = subprocess.run(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=5,
-            env=environment,
-            check=False,
-        )
-        return CommandResult(result.returncode, result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return CommandResult(-1, str(error))
-
-
 def classify(probe, result):
     """Only recognised successful output establishes a policy match or mismatch."""
     if result.returncode != 0:
@@ -173,7 +165,7 @@ def classify(probe, result):
     return "unknown"
 
 
-def collect_report(expected_user, invoking_user, runner=run_command):
+def collect_report(expected_user, invoking_user, runner=run_command, detail="summary"):
     checks = []
     for probe in PROBES:
         if probe.scope == "primary_user" and invoking_user != expected_user:
@@ -192,8 +184,43 @@ def collect_report(expected_user, invoking_user, runner=run_command):
             }
         )
 
+    state = read_ssh_state(runner)
+    ssh_status = "unknown"
+    if state["job"] == "loaded" or state["override"] == "enabled":
+        ssh_status = "fail"
+    elif state == {"override": "disabled", "job": "absent"}:
+        ssh_status = "pass"
+    checks.append(
+        {
+            "name": "remote_login",
+            "status": ssh_status,
+            "evidence": f"override {state['override']}; job {state['job']}",
+        }
+    )
+
+    power = runner(("/usr/bin/pmset", "-g", "custom"))
+    power_status = "unknown"
+    try:
+        if power.returncode == 0:
+            timers = read_display_sleep(power.output)
+            if "Battery Power" in timers:
+                power_status = (
+                    "pass"
+                    if all(0 < minutes <= 5 for minutes in timers.values())
+                    else "fail"
+                )
+    except ValueError:
+        pass
+    checks.append(
+        {
+            "name": "display_idle_interval",
+            "status": power_status,
+            "evidence": power.output,
+        }
+    )
+
     observations = []
-    for name, command, scope in OBSERVATIONS:
+    for name, command, scope in OBSERVATIONS if detail == "diagnostic" else ():
         result = runner(command)
         observations.append(
             {
@@ -211,15 +238,70 @@ def collect_report(expected_user, invoking_user, runner=run_command):
         "fail" if "fail" in statuses else "unknown" if "unknown" in statuses else "pass"
     )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "collected_at": datetime.now(timezone.utc).isoformat(),
         "macos_version": platform.mac_ver()[0],
         "invoking_user": invoking_user,
         "expected_user": expected_user,
         "status": overall,
+        "coverage": {
+            "result_scope": "evaluated_controls",
+            "runtime_enforcement": "manual_verification_required",
+            "network_exceptions": "not_evaluated",
+            "update_availability": "not_checked",
+        },
+        "maintenance": update_history(runner),
         "limits": "preference readback does not verify lock, network, or update behaviour",
         "checks": checks,
         "observations": observations,
+    }
+
+
+def update_history(runner):
+    result = runner(("/usr/sbin/softwareupdate", "--history", "--all"))
+    dates = []
+    if result.returncode == 0:
+        for line in result.output.splitlines():
+            match = re.fullmatch(
+                r"macOS\s+.+?\s+(\d{2}/\d{2}/\d{4}),?\s+\d{2}:\d{2}:\d{2}\s*", line
+            )
+            if match:
+                try:
+                    dates.append(datetime.strptime(match[1], "%m/%d/%Y").date())
+                except ValueError:
+                    pass
+    if not dates:
+        return {
+            "status": "unknown",
+            "scope": "installation history, not update availability",
+        }
+    latest = max(dates)
+    age = (datetime.now(timezone.utc).date() - latest).days
+    if age < 0:
+        return {
+            "status": "unknown",
+            "scope": "installation history, not update availability",
+        }
+    return {
+        "status": "review_due" if age > 30 else "observed",
+        "latest_macos_install": latest.isoformat(),
+        "age_days": age,
+        "scope": "installation history, not update availability",
+    }
+
+
+def summary_report(report):
+    return {
+        **{
+            key: value
+            for key, value in report.items()
+            if key not in ("invoking_user", "expected_user", "checks", "observations")
+        },
+        "checks": [
+            {"name": item["name"], "status": item["status"]}
+            for item in report["checks"]
+        ],
+        "observations": [],
     }
 
 
@@ -230,24 +312,34 @@ def main(argv=None):
         required=True,
         help="primary macOS user whose preferences are managed",
     )
+    parser.add_argument(
+        "--detail", choices=("summary", "diagnostic"), default="summary"
+    )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     arguments = parser.parse_args(argv)
     if platform.system() != "Darwin":
         parser.error("darwin-posture requires macOS")
 
     invoking_user = pwd.getpwuid(os.geteuid()).pw_name
-    report = collect_report(arguments.expected_user, invoking_user)
+    report = collect_report(
+        arguments.expected_user, invoking_user, detail=arguments.detail
+    )
+    if arguments.detail == "summary":
+        report = summary_report(report)
     if arguments.format == "json":
         print(json.dumps(report, indent=2))
     else:
-        print(f"macos posture: {report['status']} ({report['macos_version']})")
+        print(
+            f"macos evaluated controls: {report['status']} ({report['macos_version']})"
+        )
         for check in report["checks"]:
-            print(f"{check['status']:7} {check['name']}: {check['evidence']}")
+            print(f"{check['status']:7} {check['name']}: {check.get('evidence', '')}")
         for observation in report["observations"]:
             print(
                 f"\n{observation['name']} ({observation['status']}; {observation['scope']}):"
             )
             print(observation["evidence"] or "no output")
+        print(f"\nmaintenance: {report['maintenance']}")
         print(f"\n{report['limits']}")
     return {"pass": 0, "fail": 1, "unknown": 2}[report["status"]]
 
