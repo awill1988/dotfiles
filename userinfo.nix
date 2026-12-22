@@ -148,6 +148,8 @@ in
               "https://staff.arrofinance.io"
               "--probe-path"
               "/ops/grafana/api/health"
+              "--firefox-profile"
+              "arrofinance.com"
               "--cookie-env"
               "GRAFANA_EXTRA_HEADERS"
               "--cookie-format"
@@ -196,12 +198,12 @@ in
           langfuse-staging = {
             type = "http";
             url = "https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=staging";
-            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --basic-file ~/.config/arro-observability/langfuse-staging.basic";
+            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --firefox-profile arrofinance.com --basic-file ~/.config/arro-observability/langfuse-staging.basic";
           };
           langfuse-production = {
             type = "http";
             url = "https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=production";
-            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --basic-file ~/.config/arro-observability/langfuse-production.basic";
+            headersHelper = "ava-mcp headers --perimeter https://staff.arrofinance.io --probe-path /ops/langfuse/api/public/health --firefox-profile arrofinance.com --basic-file ~/.config/arro-observability/langfuse-production.basic";
           };
           temporal = {
             command = "temporal-mcp-ssm";

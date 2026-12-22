@@ -12,23 +12,28 @@ from __future__ import annotations
 
 import argparse
 import base64
+import configparser
 import fcntl
 import getpass
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 DEFAULT_PERIMETER = "https://staff.arrofinance.io"
 DEFAULT_PROBE_PATH = "/ops/grafana/api/health"
@@ -36,6 +41,7 @@ DEFAULT_LANGFUSE_PROJECTS_PATH = "/ops/langfuse/api/public/projects"
 PROJECTS = ("staging", "production")
 
 FIREFOX, CHROMIUM = "firefox", "chromium"
+OFFICIAL_MAC_FIREFOX = "org.mozilla.firefox"
 
 MAC_BUNDLES = {
     "org.mozilla.firefox": FIREFOX,
@@ -60,6 +66,8 @@ LINUX_DESKTOPS = (
 )
 FALLBACK_MAC_BUNDLES = (
     "org.mozilla.firefox",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
     "com.google.chrome",
     "com.microsoft.edgemac",
     "com.brave.browser",
@@ -67,6 +75,21 @@ FALLBACK_MAC_BUNDLES = (
 )
 
 Browser = Tuple[str, str, str]
+
+
+@dataclass(frozen=True)
+class FirefoxProfile:
+    path: Path
+    display_name: str
+    ini_name: str = ""
+    fxa_email: str = ""
+    running: bool = False
+
+    def label(self) -> str:
+        name = self.display_name or self.ini_name or self.path.name
+        if self.fxa_email:
+            return f"{name} ({self.fxa_email})"
+        return name
 
 
 def state_dir(override: Optional[str] = None) -> Path:
@@ -99,10 +122,21 @@ def say(key: str, status: str, detail: str = "") -> None:
 
 def write_private(path: Path, text: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text + "\n")
-    os.chmod(path, 0o600)
+    tmp = path.parent / f".{path.name}.tmp.{os.getpid()}"
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def read_first_line(path: Path) -> str:
@@ -208,6 +242,14 @@ def find_browser() -> Tuple[Optional[Browser], str]:
 
     if sys.platform == "darwin":
         default = mac_default_bundle()
+        official_ff = mac_app_binary(OFFICIAL_MAC_FIREFOX)
+        if official_ff:
+            note = (
+                "official Firefox (your default browser)"
+                if default == OFFICIAL_MAC_FIREFOX
+                else "official Firefox"
+            )
+            return (FIREFOX, official_ff, Path(official_ff).parents[2].stem), note
         if default in MAC_BUNDLES:
             binary = mac_app_binary(default)
             if binary:
@@ -220,6 +262,10 @@ def find_browser() -> Tuple[Optional[Browser], str]:
         return None, f"{why}, and no Firefox, Chrome, Edge, Brave or Chromium is installed"
 
     default = linux_default_desktop()
+    official_ff = shutil.which("firefox")
+    if official_ff:
+        note = "official Firefox (your default browser)" if default.startswith("firefox") else "official Firefox"
+        return (FIREFOX, official_ff, "firefox"), note
     ordered = sorted(LINUX_DESKTOPS, key=lambda d: not default.startswith(d[0]))
     for prefix, engine, names in ordered:
         for name in names:
@@ -232,6 +278,439 @@ def find_browser() -> Tuple[Optional[Browser], str]:
                 )
                 return (engine, binary, name), note
     return None, "no Firefox, Chrome, Edge, Brave, Chromium or Vivaldi on PATH"
+
+
+def _slug(value: str) -> str:
+    return "".join(ch for ch in value.lower() if ch.isalnum())
+
+
+def firefox_roots() -> List[Path]:
+    override = os.environ.get("AVA_MCP_FIREFOX_ROOT")
+    if override:
+        p = Path(os.path.expanduser(override))
+        return [p] if p.is_dir() else []
+    if sys.platform == "darwin":
+        candidates = [Path.home() / "Library/Application Support/Firefox"]
+    else:
+        candidates = [
+            Path.home() / ".mozilla/firefox",
+            Path.home() / "snap/firefox/common/.mozilla/firefox",
+            Path.home() / ".var/app/org.mozilla.firefox/.mozilla/firefox",
+        ]
+    return [p for p in candidates if p.is_dir()]
+
+
+def _copy_sqlite_snapshot(src_db: Path, dest_dir: Path) -> Path:
+    dest_db = dest_dir / src_db.name
+    shutil.copy2(src_db, dest_db)
+    for suffix in ("-wal", "-shm"):
+        companion = Path(f"{src_db}{suffix}")
+        if companion.exists():
+            try:
+                shutil.copy2(companion, Path(f"{dest_db}{suffix}"))
+            except OSError:
+                pass
+    return dest_db
+
+
+def read_mozlz4(path: Path) -> bytes:
+    raw = path.read_bytes()
+    if len(raw) < 12 or raw[:8] != b"mozLz40\x00":
+        raise ValueError(f"not a mozLz4 file: {path}")
+    (out_len,) = struct.unpack("<I", raw[8:12])
+    if out_len == 0:
+        return b""
+    src = raw[12:]
+    out = bytearray()
+    i, n = 0, len(src)
+    while i < n:
+        token = src[i]
+        i += 1
+        lit_len = token >> 4
+        if lit_len == 15:
+            while True:
+                if i >= n:
+                    raise ValueError("truncated mozLz4 literal length")
+                b = src[i]
+                i += 1
+                lit_len += b
+                if b != 255:
+                    break
+        if i + lit_len > n:
+            raise ValueError("truncated mozLz4 literal payload")
+        out.extend(src[i : i + lit_len])
+        i += lit_len
+        if i >= n:
+            break
+        if i + 2 > n:
+            raise ValueError("truncated mozLz4 match offset")
+        offset = src[i] | (src[i + 1] << 8)
+        i += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError("invalid mozLz4 match offset")
+        match_len = (token & 0x0F) + 4
+        if (token & 0x0F) == 15:
+            while True:
+                if i >= n:
+                    raise ValueError("truncated mozLz4 match length")
+                b = src[i]
+                i += 1
+                match_len += b
+                if b != 255:
+                    break
+        start = len(out) - offset
+        for j in range(match_len):
+            out.append(out[start + j])
+    if len(out) != out_len:
+        raise ValueError(f"mozLz4 size mismatch: expected {out_len}, got {len(out)}")
+    return bytes(out)
+
+
+def cookie_path_matches(request_path: str, cookie_path: str) -> bool:
+    req = (request_path.split("?", 1)[0] or "/")
+    if not req.startswith("/"):
+        req = f"/{req}"
+    cp = cookie_path or "/"
+    if req == cp:
+        return True
+    if req.startswith(cp) and (cp.endswith("/") or req[len(cp)] == "/"):
+        return True
+    return False
+
+
+def _normalize_cookie_expiry(expiry: object) -> Optional[float]:
+    if expiry is None or isinstance(expiry, bool):
+        return None
+    try:
+        val = float(expiry)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0:
+        return None
+    return val / 1000.0 if val > 10_000_000_000 else val
+
+
+def _sessionstore_cookies(profile_dir: Path) -> List[dict]:
+    candidates = [
+        profile_dir / "sessionstore-backups/recovery.jsonlz4",
+        profile_dir / "sessionstore-backups/recovery.baklz4",
+        profile_dir / "sessionstore.jsonlz4",
+    ]
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        try:
+            payload = json.loads(read_mozlz4(candidate).decode("utf-8"))
+            cookies = payload.get("cookies")
+            if isinstance(cookies, list):
+                return cookies
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+    return []
+
+
+def _sqlite_cookies(profile_dir: Path) -> List[Tuple[str, str, str, str, Optional[float]]]:
+    db_path = profile_dir / "cookies.sqlite"
+    if not db_path.exists():
+        return []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = _copy_sqlite_snapshot(db_path, Path(tmp))
+            conn = sqlite3.connect(str(snap))
+            try:
+                rows = conn.execute("SELECT name, value, host, path, expiry FROM moz_cookies").fetchall()
+            finally:
+                conn.close()
+    except (OSError, sqlite3.Error):
+        return []
+    out: List[Tuple[str, str, str, str, Optional[float]]] = []
+    for name, value, host, path, expiry in rows:
+        if name and host:
+            out.append((str(name), str(value or ""), str(host), str(path or "/"), _normalize_cookie_expiry(expiry)))
+    return out
+
+
+def read_firefox_profile_cookies(profile_dir: Path, host: str, probe_path: str = "/") -> str:
+    target = host.lstrip(".").lower()
+    now = time.time()
+    by_name: Dict[str, str] = {}
+
+    for name, value, c_host, c_path, exp in _sqlite_cookies(profile_dir):
+        if c_host.lstrip(".").lower() != target:
+            continue
+        if exp is not None and exp <= now:
+            continue
+        if not cookie_path_matches(probe_path, c_path):
+            continue
+        by_name[name] = value
+
+    for c in _sessionstore_cookies(profile_dir):
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "")
+        c_host = str(c.get("host") or c.get("domain") or "")
+        c_path = str(c.get("path") or "/")
+        if not name or c_host.lstrip(".").lower() != target:
+            continue
+        exp = _normalize_cookie_expiry(c.get("expiry"))
+        if exp is not None and exp <= now:
+            continue
+        if not cookie_path_matches(probe_path, c_path):
+            continue
+        by_name[name] = str(c.get("value") or "")
+
+    return "; ".join(f"{k}={v}" for k, v in by_name.items())
+
+
+def _profile_cookie_hosts(profile_dir: Path) -> Set[str]:
+    hosts: Set[str] = set()
+    db_path = profile_dir / "cookies.sqlite"
+    if db_path.exists():
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                snap = _copy_sqlite_snapshot(db_path, Path(tmp))
+                conn = sqlite3.connect(str(snap))
+                try:
+                    for (h,) in conn.execute("SELECT DISTINCT host FROM moz_cookies WHERE host IS NOT NULL"):
+                        hosts.add(str(h).lstrip(".").lower())
+                finally:
+                    conn.close()
+        except (OSError, sqlite3.Error):
+            pass
+    for c in _sessionstore_cookies(profile_dir):
+        if isinstance(c, dict):
+            h = str(c.get("host") or c.get("domain") or "").lstrip(".").lower()
+            if h:
+                hosts.add(h)
+    return hosts
+
+
+def _profile_is_running(profile_dir: Path) -> bool:
+    if (profile_dir / "lock").is_symlink():
+        return True
+    parentlock = profile_dir / ".parentlock"
+    if not parentlock.exists():
+        return False
+    try:
+        fd = os.open(str(parentlock), os.O_RDWR)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+def sessionstore_allows_cookies(profile_dir: Path, scheme: str = "https") -> bool:
+    level = 0
+    pattern = re.compile(r'user_pref\(\s*"browser\.sessionstore\.privacy_level"\s*,\s*(\d+)\s*\)')
+    for fname in ("prefs.js", "user.js"):
+        fpath = profile_dir / fname
+        if not fpath.exists():
+            continue
+        try:
+            for m in pattern.finditer(fpath.read_text(encoding="utf-8", errors="replace")):
+                level = int(m.group(1))
+        except (OSError, ValueError):
+            continue
+    return level == 0 if scheme.lower() == "https" else level < 2
+
+
+def list_firefox_profiles(roots: Optional[List[Path]] = None) -> List[FirefoxProfile]:
+    search_roots = roots if roots is not None else firefox_roots()
+    profiles: List[FirefoxProfile] = []
+    seen: Set[Path] = set()
+
+    for root in search_roots:
+        ini_names: Dict[Path, str] = {}
+        group_names: Dict[Path, str] = {}
+        candidate_dirs: List[Path] = []
+        store_dbs: Set[Path] = set()
+
+        ini_path = root / "profiles.ini"
+        if ini_path.exists():
+            cp = configparser.RawConfigParser()
+            try:
+                cp.read(str(ini_path), encoding="utf-8")
+            except (OSError, configparser.Error):
+                cp = configparser.RawConfigParser()
+            for section in cp.sections():
+                store_id = cp.get(section, "StoreID", fallback="").strip()
+                if store_id:
+                    db_candidate = root / "Profile Groups" / f"{store_id}.sqlite"
+                    if db_candidate.exists():
+                        store_dbs.add(db_candidate)
+                if not section.lower().startswith("profile"):
+                    continue
+                raw_path = cp.get(section, "Path", fallback="").strip()
+                if not raw_path:
+                    continue
+                is_rel = cp.get(section, "IsRelative", fallback="1").strip() == "1"
+                resolved = (root / raw_path if is_rel else Path(raw_path)).resolve()
+                ini_names[resolved] = cp.get(section, "Name", fallback="").strip()
+                candidate_dirs.append(resolved)
+
+        pg_dir = root / "Profile Groups"
+        if pg_dir.is_dir():
+            for db_file in pg_dir.glob("*.sqlite"):
+                store_dbs.add(db_file)
+
+        for db_file in sorted(store_dbs):
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    snap = _copy_sqlite_snapshot(db_file, Path(tmp))
+                    conn = sqlite3.connect(str(snap))
+                    try:
+                        rows = conn.execute("SELECT path, name FROM Profiles").fetchall()
+                    finally:
+                        conn.close()
+                for rel_path, disp_name in rows:
+                    if not rel_path:
+                        continue
+                    p_str = str(rel_path)
+                    resolved = (Path(p_str) if os.path.isabs(p_str) else (root / p_str)).resolve()
+                    if disp_name:
+                        group_names[resolved] = str(disp_name).strip()
+                    candidate_dirs.append(resolved)
+            except (OSError, sqlite3.Error):
+                continue
+
+        profiles_subdir = root / "Profiles"
+        if profiles_subdir.is_dir():
+            for sub in sorted(profiles_subdir.iterdir()):
+                if sub.is_dir():
+                    candidate_dirs.append(sub.resolve())
+        else:
+            for sub in sorted(root.iterdir()):
+                if sub.is_dir() and (sub / "prefs.js").exists():
+                    candidate_dirs.append(sub.resolve())
+
+        for pdir in candidate_dirs:
+            if pdir in seen or not pdir.is_dir():
+                continue
+            seen.add(pdir)
+            fxa_email = ""
+            si_path = pdir / "signedInUser.json"
+            if si_path.exists():
+                try:
+                    si_data = json.loads(si_path.read_text(encoding="utf-8"))
+                    fxa_email = str(((si_data.get("accountData") or {}).get("email")) or "").strip().lower()
+                except (OSError, ValueError, AttributeError):
+                    fxa_email = ""
+            ini_name = ini_names.get(pdir, "")
+            disp_name = group_names.get(pdir, "") or ini_name or pdir.name
+            profiles.append(
+                FirefoxProfile(
+                    path=pdir,
+                    display_name=disp_name,
+                    ini_name=ini_name,
+                    fxa_email=fxa_email,
+                    running=_profile_is_running(pdir),
+                )
+            )
+
+    return profiles
+
+
+def find_firefox_profile(
+    perimeter_host: str,
+    hint: Optional[str] = None,
+    roots: Optional[List[Path]] = None,
+) -> Optional[FirefoxProfile]:
+    effective_hint = (hint if hint is not None else os.environ.get("AVA_MCP_FIREFOX_PROFILE") or "").strip()
+    if effective_hint:
+        expanded = Path(os.path.expanduser(effective_hint))
+        if expanded.is_dir():
+            resolved = expanded.resolve()
+            for prof in list_firefox_profiles(roots=roots):
+                if prof.path == resolved:
+                    return prof
+            return FirefoxProfile(
+                path=resolved,
+                display_name=resolved.name,
+                running=_profile_is_running(resolved),
+            )
+
+    candidates = list_firefox_profiles(roots=roots)
+    if not candidates:
+        return None
+
+    perim_host = perimeter_host.lstrip(".").lower()
+    perim_parts = [p for p in perim_host.split(".") if p]
+    perim_domain = ".".join(perim_parts[-2:]) if len(perim_parts) >= 2 else perim_host
+    perim_brand = perim_parts[-2] if len(perim_parts) >= 2 and len(perim_parts[-2]) >= 3 else ""
+
+    hint_low = effective_hint.lower().lstrip("@")
+    hint_slug = _slug(hint_low)
+    hint_brand = ""
+    if hint_low and "@" not in hint_low:
+        h_parts = [p for p in hint_low.split(".") if p]
+        if len(h_parts) >= 2 and len(h_parts[-2]) >= 3:
+            hint_brand = _slug(h_parts[-2])
+        elif len(hint_slug) >= 3:
+            hint_brand = hint_slug
+
+    best: Optional[FirefoxProfile] = None
+    best_score = 0
+
+    for prof in candidates:
+        score = 0
+        disp_low = prof.display_name.lower()
+        ini_low = prof.ini_name.lower()
+        dir_low = prof.path.name.lower()
+        disp_slug = _slug(prof.display_name)
+        ini_slug = _slug(prof.ini_name)
+        email = prof.fxa_email.lower()
+        email_domain = email.split("@", 1)[1] if "@" in email else ""
+        cookie_hosts = _profile_cookie_hosts(prof.path)
+
+        if hint_low:
+            if hint_low in (disp_low, ini_low, dir_low) or (email and email == hint_low):
+                score += 200
+            if email_domain and (email_domain == hint_low or email_domain.endswith(f".{hint_low}")):
+                score += 150
+            elif email and hint_low in email:
+                score += 120
+            if hint_slug and (hint_slug in disp_slug or hint_slug in ini_slug):
+                score += 100
+            if hint_brand and (
+                hint_brand in disp_slug
+                or hint_brand in ini_slug
+                or (email_domain and hint_brand in _slug(email_domain))
+            ):
+                score += 80
+        else:
+            if email_domain and (
+                email_domain == perim_domain
+                or email_domain == perim_host
+                or (perim_brand and perim_brand in _slug(email_domain))
+            ):
+                score += 100
+            if perim_brand and (perim_brand in disp_slug or perim_brand in ini_slug):
+                score += 80
+
+        if perim_host in cookie_hosts:
+            score += 50
+
+        # Only apply secondary domain/running tie-breakers once an authoritative signal matched
+        if score > 0:
+            if hint_low and any(h == hint_low or h.endswith(f".{hint_low}") for h in cookie_hosts):
+                score += 15
+            if perim_domain in cookie_hosts:
+                score += 15
+            if prof.running:
+                score += 10
+
+        if score > best_score:
+            best_score = score
+            best = prof
+
+    return best
 
 
 class WebSocket:
@@ -435,21 +914,77 @@ def browser_sign_in(browser: Browser, home: Path, host: str, url: str, timeout_s
     window = SignInWindow(browser, home, host, url)
     try:
         window.open(deadline)
-        tried = ""
+        tried: Set[str] = set()
         while time.monotonic() < deadline:
             window.ensure_running()
             try:
                 cookie = perimeter_cookie(window.cookies(), host)
             except (OSError, RuntimeError, ValueError):
                 cookie = ""
-            if cookie and cookie != tried:
-                tried = cookie
+            if cookie and cookie not in tried:
+                tried.add(cookie)
                 if accepted(session_status(cookie, url)):
                     return cookie
             time.sleep(1.0)
         raise RuntimeError("timed out waiting for the Workspace sign-in to finish")
     finally:
         window.close()
+
+
+def firefox_profile_sign_in(
+    binary: str,
+    profile: FirefoxProfile,
+    host: str,
+    probe_path: str,
+    url: str,
+    timeout_secs: int,
+) -> str:
+    deadline = time.monotonic() + timeout_secs
+    tried: Set[str] = set()
+    initial = read_firefox_profile_cookies(profile.path, host, probe_path)
+    if initial:
+        if accepted(session_status(initial, url)):
+            return initial
+        tried.add(initial)
+
+    subprocess.Popen(
+        [binary, "--profile", str(profile.path), "--new-tab", url],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        cookie = read_firefox_profile_cookies(profile.path, host, probe_path)
+        if cookie and cookie not in tried:
+            tried.add(cookie)
+            if accepted(session_status(cookie, url)):
+                return cookie
+    raise RuntimeError(f"timed out waiting for Workspace sign-in in Firefox profile {profile.label()}")
+
+
+def harvest_firefox_cookie(
+    perimeter: str,
+    probe_path: str,
+    firefox_profile_hint: Optional[str] = None,
+    timeout: float = 3.0,
+) -> Optional[str]:
+    browser, _ = find_browser()
+    if browser is None or browser[0] != FIREFOX:
+        return None
+    _, host = normalize_perimeter(perimeter)
+    prof = find_firefox_profile(host, firefox_profile_hint)
+    if prof is None:
+        return None
+    cookie = read_firefox_profile_cookies(prof.path, host, probe_path)
+    if not cookie:
+        return None
+    url = probe_url(perimeter, probe_path)
+    if accepted(session_status(cookie, url, timeout=timeout)):
+        return cookie
+    return None
 
 
 def take_lock(home: Path):
@@ -463,8 +998,16 @@ def take_lock(home: Path):
     return lock
 
 
-def _run_login(home: Path, perimeter: str, probe_path: str, timeout: int, force: bool) -> int:
-    _, host = normalize_perimeter(perimeter)
+def _run_login(
+    home: Path,
+    perimeter: str,
+    probe_path: str,
+    timeout: int,
+    force: bool,
+    firefox_profile_hint: Optional[str] = None,
+) -> int:
+    base, host = normalize_perimeter(perimeter)
+    scheme = urllib.parse.urlparse(base).scheme or "https"
     url = probe_url(perimeter, probe_path)
     cookie_file = home / "session-cookie"
     cached = read_first_line(cookie_file)
@@ -475,9 +1018,26 @@ def _run_login(home: Path, perimeter: str, probe_path: str, timeout: int, force:
     if browser is None:
         say("session", "failed", note)
         return 1
-    say("browser", "opening", f"{browser[2]} ({note}); sign in with Google Workspace there ({timeout}s)")
+
+    ff_profile = find_firefox_profile(host, firefox_profile_hint) if browser[0] == FIREFOX else None
+    if ff_profile is not None and not force:
+        harvested = read_firefox_profile_cookies(ff_profile.path, host, probe_path)
+        if harvested and accepted(session_status(harvested, url)):
+            write_private(cookie_file, harvested)
+            say("session", "valid", f"harvested from Firefox profile {ff_profile.label()} -> {cookie_file}")
+            return 0
+
     try:
-        cookie = browser_sign_in(browser, home, host, url, timeout)
+        if ff_profile is not None and sessionstore_allows_cookies(ff_profile.path, scheme=scheme):
+            say(
+                "browser",
+                "opening",
+                f"{browser[2]} ({note}, profile: {ff_profile.label()}); sign in with Google Workspace there ({timeout}s)",
+            )
+            cookie = firefox_profile_sign_in(browser[1], ff_profile, host, probe_path, url, timeout)
+        else:
+            say("browser", "opening", f"{browser[2]} ({note}); sign in with Google Workspace there ({timeout}s)")
+            cookie = browser_sign_in(browser, home, host, url, timeout)
     except RuntimeError as exc:
         say("session", "failed", str(exc))
         return 1
@@ -486,70 +1046,150 @@ def _run_login(home: Path, perimeter: str, probe_path: str, timeout: int, force:
     return 0
 
 
-def spawn_detached_login(home: Path, perimeter: str, probe_path: str, timeout: int = 180, force: bool = True) -> bool:
+def spawn_detached_login(
+    home: Path,
+    perimeter: str,
+    probe_path: str,
+    timeout: int = 180,
+    force: bool = True,
+    firefox_profile: Optional[str] = None,
+) -> bool:
     lock = take_lock(home)
     if lock is None:
         return True
-    browser, _ = find_browser()
-    if browser is None:
-        lock.close()
-        return False
-    if os.fork() > 0:
-        lock.close()
-        return True
-    os.setsid()
-    log_fd = os.open(str(home / "sign-in.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    null_fd = os.open(os.devnull, os.O_RDONLY)
-    os.dup2(null_fd, 0)
-    os.dup2(log_fd, 1)
-    os.dup2(log_fd, 2)
-    sys.stdout = os.fdopen(1, "w", buffering=1, encoding="utf-8", closefd=False)
-    sys.stderr = os.fdopen(2, "w", buffering=1, encoding="utf-8", closefd=False)
-    code = 1
     try:
-        code = _run_login(home, perimeter, probe_path, timeout, force)
-    except Exception as exc:  # noqa: BLE001
-        say("session", "failed", repr(exc))
+        browser, _ = find_browser()
+        if browser is None:
+            return False
+        log_fd = os.open(str(home / "sign-in.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            cmd = [
+                sys.executable,
+                os.path.abspath(__file__),
+                "--state-dir",
+                str(home),
+                "login",
+                "--perimeter",
+                perimeter,
+                "--probe-path",
+                probe_path,
+                "--timeout",
+                str(timeout),
+                "--inherited-lock-fd",
+                str(lock.fileno()),
+            ]
+            if force:
+                cmd.append("--force")
+            if firefox_profile:
+                cmd.extend(["--firefox-profile", firefox_profile])
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=log_fd,
+                pass_fds=(lock.fileno(),),
+                start_new_session=True,
+            )
+        finally:
+            os.close(log_fd)
+        return True
     finally:
-        os._exit(code)
+        lock.close()
 
 
-def ensure_session(home: Path, perimeter: str, probe_path: str, wait_secs: int) -> Optional[str]:
+def ensure_session(
+    home: Path,
+    perimeter: str,
+    probe_path: str,
+    wait_secs: int,
+    firefox_profile: Optional[str] = None,
+) -> Optional[str]:
     url = probe_url(perimeter, probe_path)
     cookie_file = home / "session-cookie"
     cached = read_first_line(cookie_file)
     if cached and accepted(session_status(cached, url, timeout=3.0)):
         return cached
 
+    harvested = harvest_firefox_cookie(perimeter, probe_path, firefox_profile_hint=firefox_profile, timeout=3.0)
+    if harvested:
+        write_private(cookie_file, harvested)
+        return harvested
+
     if os.environ.get("AVA_AUTO_SIGN_IN", os.environ.get("ARRO_OBSERVABILITY_AUTO_SIGN_IN", "1")) == "0":
         return None
 
-    if not spawn_detached_login(home, perimeter, probe_path, timeout=180, force=True):
+    if not spawn_detached_login(
+        home,
+        perimeter,
+        probe_path,
+        timeout=180,
+        force=True,
+        firefox_profile=firefox_profile,
+    ):
         return None
 
+    last_checked = cached
     deadline = time.monotonic() + max(0, wait_secs)
     while time.monotonic() < deadline:
-        time.sleep(1.0)
+        time.sleep(0.25)
         fresh = read_first_line(cookie_file)
-        if fresh and fresh != cached and accepted(session_status(fresh, url, timeout=3.0)):
-            return fresh
+        if fresh and fresh != last_checked:
+            last_checked = fresh
+            if accepted(session_status(fresh, url, timeout=3.0)):
+                return fresh
+        probe_lock = take_lock(home)
+        if probe_lock is not None:
+            probe_lock.close()
+            final = read_first_line(cookie_file)
+            if final and final != last_checked and accepted(session_status(final, url, timeout=3.0)):
+                return final
+            break
     return None
 
 
 def cmd_login(args: argparse.Namespace) -> int:
     home = state_dir(args.state_dir)
     if args.detach:
-        if not spawn_detached_login(home, args.perimeter, args.probe_path, args.timeout, args.force):
+        if not spawn_detached_login(
+            home,
+            args.perimeter,
+            args.probe_path,
+            args.timeout,
+            args.force,
+            firefox_profile=args.firefox_profile,
+        ):
             say("session", "failed", "could not start browser sign-in")
             return 1
         say("browser", "opening", f"in the background; progress in {home / 'sign-in.log'}")
         return 0
+    if args.inherited_lock_fd is not None:
+        try:
+            return _run_login(
+                home,
+                args.perimeter,
+                args.probe_path,
+                args.timeout,
+                args.force,
+                firefox_profile_hint=args.firefox_profile,
+            )
+        finally:
+            try:
+                os.close(args.inherited_lock_fd)
+            except OSError:
+                pass
     lock = take_lock(home)
     if lock is None:
         say("session", "pending", "a sign-in is already in progress")
         return 0
     try:
-        return _run_login(home, args.perimeter, args.probe_path, args.timeout, args.force)
+        return _run_login(
+            home,
+            args.perimeter,
+            args.probe_path,
+            args.timeout,
+            args.force,
+            firefox_profile_hint=args.firefox_profile,
+        )
     finally:
         lock.close()
 
@@ -572,6 +1212,13 @@ def cmd_status(args: argparse.Namespace) -> int:
         say("session", "valid", f"{url} answered http {code}")
     browser, note = find_browser()
     say("browser", browser[2] if browser else "none", note)
+    if browser and browser[0] == FIREFOX:
+        ff_profile = find_firefox_profile(host, args.firefox_profile)
+        if ff_profile is not None:
+            state_note = "running" if ff_profile.running else "stopped"
+            say("firefox-profile", ff_profile.label(), f"[{ff_profile.path}] ({state_note})")
+        else:
+            say("firefox-profile", "isolated", f"[{home / 'browser-profile-firefox'}]")
     for project in PROJECTS:
         kf = home / f"langfuse-{project}.basic"
         basic = read_first_line(kf)
@@ -651,7 +1298,13 @@ def cmd_headers(args: argparse.Namespace) -> int:
         if not read_first_line(expanded):
             print(f"ava-mcp: missing Basic auth key file: {expanded} (run `ava-mcp keys`)", file=sys.stderr)
             return 1
-    cookie = ensure_session(home, args.perimeter, args.probe_path, args.wait)
+    cookie = ensure_session(
+        home,
+        args.perimeter,
+        args.probe_path,
+        args.wait,
+        firefox_profile=args.firefox_profile,
+    )
     if not cookie:
         print(f"ava-mcp: no valid session for {args.perimeter}; run `ava-mcp login`", file=sys.stderr)
         return 1
@@ -678,7 +1331,13 @@ def cmd_exec(args: argparse.Namespace) -> int:
         print("ava-mcp exec: missing command after --", file=sys.stderr)
         return 2
     home = state_dir(args.state_dir)
-    cookie = ensure_session(home, args.perimeter, args.probe_path, args.wait)
+    cookie = ensure_session(
+        home,
+        args.perimeter,
+        args.probe_path,
+        args.wait,
+        firefox_profile=args.firefox_profile,
+    )
     if not cookie:
         print(f"ava-mcp: no valid session for {args.perimeter}; run `ava-mcp login`", file=sys.stderr)
         return 1
@@ -701,12 +1360,18 @@ def build_parser() -> argparse.ArgumentParser:
     def add_perimeter_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--perimeter", default=DEFAULT_PERIMETER, help=f"AVA perimeter base URL (default: {DEFAULT_PERIMETER})")
         p.add_argument("--probe-path", default=DEFAULT_PROBE_PATH, help=f"Health probe path (default: {DEFAULT_PROBE_PATH})")
+        p.add_argument(
+            "--firefox-profile",
+            default=None,
+            help="Firefox profile path, display name, or email/domain match (e.g. arrofinance.com)",
+        )
 
     p_login = sub.add_parser("login", help="sign in via browser and save the AVA session cookie")
     add_perimeter_args(p_login)
     p_login.add_argument("--force", action="store_true", help="re-authenticate even if cached session is valid")
     p_login.add_argument("--detach", action="store_true", help="run browser sign-in in the background")
     p_login.add_argument("--timeout", type=int, default=180, help="sign-in timeout in seconds")
+    p_login.add_argument("--inherited-lock-fd", type=int, default=None, help=argparse.SUPPRESS)
 
     p_status = sub.add_parser("status", help="check AVA session cookie and Langfuse keys")
     add_perimeter_args(p_status)
