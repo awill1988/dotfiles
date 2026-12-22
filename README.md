@@ -27,15 +27,18 @@ nix build .#darwinConfigurations.macbook-personal.system
 sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
 ```
 
-Inside Debian WSL, build and activate the user environment:
+Inside Debian WSL, build and activate the user environment. See the
+[WSL setup and recovery guide](docs/wsl.md) for explicit Windows and Debian
+system setup:
 
 ```sh
 nix build .#homeConfigurations.wsl-debian-personal.activationPackage
 ./result/activate
 ```
 
-The macOS switch requires root. Home Manager activation runs as the Linux user;
-review the WSL integration in `home/wsl.nix` for Windows and system setup.
+The macOS switch requires root. WSL Home Manager activation runs as the Linux
+user and installs assets. Windows and Debian root changes use the explicit
+commands in the WSL guide.
 
 ## Customize
 

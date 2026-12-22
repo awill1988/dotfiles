@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build and Activate: WSL",
+      "label": "Build: WSL",
       "type": "shell",
-      "command": "nix build .#homeConfigurations.debianWsl.activationPackage && ./result/activate",
+      "command": "nix build .#homeConfigurations.wsl-debian-personal.activationPackage",
       "group": {
         "kind": "build",
         "isDefault": false
@@ -47,14 +47,22 @@
       "label": "Run: macOS posture diagnostics",
       "type": "process",
       "command": "./result/sw/bin/darwin-posture",
-      "args": ["--detail", "diagnostic", "--format", "json"],
+      "args": [
+        "--detail",
+        "diagnostic",
+        "--format",
+        "json"
+      ],
       "problemMatcher": []
     },
     {
       "label": "Prepare: macOS policy recovery",
       "type": "process",
       "command": "./result/sw/bin/darwin-policy-recovery",
-      "args": ["prepare", "${env:HOME}/.local/state/darwin-policy/${input:policySnapshot}"],
+      "args": [
+        "prepare",
+        "${env:HOME}/.local/state/darwin-policy/${input:policySnapshot}"
+      ],
       "problemMatcher": []
     },
     {
@@ -68,6 +76,44 @@
       "label": "Profile: macOS posture memory",
       "type": "shell",
       "command": "/usr/bin/time -l ./result/sw/bin/darwin-posture --format json",
+      "problemMatcher": []
+    },
+    {
+      "label": "Activate: WSL",
+      "type": "shell",
+      "command": "./result/activate",
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "Run: WSL posture",
+      "type": "shell",
+      "command": "wsl-posture",
+      "problemMatcher": []
+    },
+    {
+      "label": "Plan: WSL Windows host",
+      "type": "shell",
+      "command": "wsl-host -Operation plan",
+      "problemMatcher": []
+    },
+    {
+      "label": "Plan: WSL Debian system",
+      "type": "shell",
+      "command": "wsl-system plan",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: WSL policy",
+      "type": "shell",
+      "command": "nix build --impure --no-link --file home/wsl/ci.nix",
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "Profile: WSL posture memory",
+      "type": "shell",
+      "command": "/usr/bin/time -v wsl-posture",
       "problemMatcher": []
     }
   ],

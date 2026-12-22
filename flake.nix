@@ -126,7 +126,12 @@
             home-manager.users.${primaryUser.username} = {
               nixpkgs = nixpkgsConfig;
               imports =
-                attrValues (builtins.removeAttrs self.homeManagerModules [ "home-agent-provider-status" ])
+                attrValues (
+                  builtins.removeAttrs self.homeManagerModules [
+                    "home-agent-provider-status"
+                    "home-wsl"
+                  ]
+                )
                 ++ [ mac-app-util.homeManagerModules.default ];
               home.stateVersion = homeManagerStateVersion;
               home.user-info = config.users.primaryUser;
@@ -165,7 +170,12 @@
             home-manager.users.${primaryUser.username} = {
               nixpkgs = nixpkgsConfig;
               imports =
-                attrValues (builtins.removeAttrs self.homeManagerModules [ "home-agent-provider-status" ])
+                attrValues (
+                  builtins.removeAttrs self.homeManagerModules [
+                    "home-agent-provider-status"
+                    "home-wsl"
+                  ]
+                )
                 ++ [ mac-app-util.homeManagerModules.default ];
               home.stateVersion = homeManagerStateVersion;
               home.user-info = config.users.primaryUser;
@@ -225,7 +235,12 @@
             inherit (nixpkgsConfig) config overlays;
           };
           modules =
-            attrValues (builtins.removeAttrs self.homeManagerModules [ "home-agent-provider-status" ])
+            attrValues (
+              builtins.removeAttrs self.homeManagerModules [
+                "home-agent-provider-status"
+                "home-wsl"
+              ]
+            )
             ++ singleton (
               { config, pkgs, ... }:
               {
@@ -243,13 +258,7 @@
                   profiles = primaryUserInfo.profiles;
                   folderOverrides = primaryUserInfo.folderOverrides;
                 };
-                ext.wsl.enable = true;
-                ext.wsl.usbipd.enable = true;
-                # auto-detect smart card reader and distro
-                # ext.wsl.usbipd.busid = "1-1";
-                # ext.wsl.usbipd.distro_name = "Debian";
-                ext.wsl.usbipd.auto_attach = true;
-                ext.wsl.pcscd.enable = true;
+                imports = [ self.homeManagerModules.home-wsl ];
                 modules.dev.node.enable = true;
                 home.sessionVariables = {
                   LD_LIBRARY_PATH = "/usr/lib/wsl/lib:${pkgs.onnxruntime}/lib:$LD_LIBRARY_PATH";
@@ -295,6 +304,10 @@
                 self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
               else
                 self.homeConfigurations.wsl-debian-personal.config;
+          };
+          wsl-policy = import ./home/wsl/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_manager = inputs.home-manager;
           };
           agent-mux = import ./modules/home/agents/orchestration/agent-mux/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
