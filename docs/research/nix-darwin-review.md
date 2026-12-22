@@ -2,7 +2,7 @@
 
 Repository source references describe the research baseline at
 `19739abdf5d170721364784f866075cae6dbd667`. The implemented policy and operational
-verification are documented in [macOS policy](../docs/macos.md).
+verification are documented in [macOS policy](../macos.md).
 
 Researched 2026-12-22 for `macbook-personal`, under the configured `personal`
 profile. Recommendation: restore download quarantine, declare firewall and

@@ -5,3 +5,8 @@ result-*
 .idea/
 __pycache__/
 *.pyc
+
+# Workstation-local client settings and tooling.
+/.antigravitycli/
+/.claude/
+/.trunk/
