@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Contract and headless tmux layout tests for agent-mux."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+def build_rendered_agent_mux(dest: Path, nvim_stub: Path, shell_stub: Path) -> Path:
+    src = (Path(__file__).resolve().parent / "agent_mux.sh").read_text(encoding="utf-8")
+    rendered = (
+        src.replace("@DEFAULT_MODE@", "mux")
+        .replace("@NVIM_SPLIT_PERCENT@", "60")
+        .replace("@SHELL_SPLIT_PERCENT@", "25")
+        .replace("@SHELL_BIN@", str(shell_stub))
+        .replace("@NVIM_BIN@", str(nvim_stub))
+    )
+    out = dest / "agent-mux"
+    out.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + rendered, encoding="utf-8")
+    out.chmod(0o755)
+    return out
+
+
+class AgentMuxTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmpdir.name)
+        default_tmp = tempfile.gettempdir()
+        sock_base = "/tmp" if (len(default_tmp) > 55 and os.access("/tmp", os.W_OK)) else None
+        self.sock_tmpdir = tempfile.TemporaryDirectory(dir=sock_base, prefix="amx-")
+        self.tmux_tmpdir = Path(self.sock_tmpdir.name)
+        self.socket = "s"
+
+        self.nvim_stub = self.root / "fake-nvim"
+        self.nvim_stub.write_text("#!/bin/sh\nexec sleep 120\n", encoding="utf-8")
+        self.nvim_stub.chmod(0o755)
+
+        self.shell_stub = self.root / "fake-zsh"
+        self.shell_stub.write_text("#!/bin/sh\nexec sleep 120\n", encoding="utf-8")
+        self.shell_stub.chmod(0o755)
+
+        self.echo_agent = self.root / "echo-agent"
+        self.echo_agent.write_text(
+            '#!/bin/sh\nprintf "DIRECT:%s\\n" "$*"\nexit "${FAKE_EXIT:-0}"\n',
+            encoding="utf-8",
+        )
+        self.echo_agent.chmod(0o755)
+
+        self.live_agent = self.root / "live-agent"
+        self.live_agent.write_text("#!/bin/sh\nexec sleep 120\n", encoding="utf-8")
+        self.live_agent.chmod(0o755)
+
+        self.agent_mux = build_rendered_agent_mux(self.root, self.nvim_stub, self.shell_stub)
+        self.project_dir = self.root / "demo-repo"
+        self.project_dir.mkdir()
+
+    def tearDown(self) -> None:
+        if shutil.which("tmux"):
+            subprocess.run(
+                ["tmux", "-L", self.socket, "kill-server"],
+                env={**os.environ, "TMUX_TMPDIR": str(self.tmux_tmpdir)},
+                capture_output=True,
+                check=False,
+            )
+        self.sock_tmpdir.cleanup()
+        self.tmpdir.cleanup()
+
+    def _base_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        env.pop("TMUX", None)
+        env.pop("CI", None)
+        env["TERM"] = "xterm-256color"
+        env["TMUX_TMPDIR"] = str(self.tmux_tmpdir)
+        env["AGENT_MUX_TMUX_SOCKET"] = self.socket
+        return env
+
+    def _tmux(self, *args: str) -> str:
+        proc = subprocess.run(
+            ["tmux", "-L", self.socket, "-f", "/dev/null", *args],
+            env=self._base_env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    def test_non_tty_and_oneshot_flags_always_exec_directly(self) -> None:
+        # 1. Non-TTY pipe execution bypasses tmux even without flags.
+        proc = subprocess.run(
+            [str(self.agent_mux), "exec", "--name", "claude", "--", str(self.echo_agent), "hello"],
+            cwd=str(self.project_dir),
+            env=self._base_env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "DIRECT:hello")
+
+        # 2. Even with simulated TTY, one-shot flags & subcommands (including after --settings) bypass tmux.
+        tty_env = {
+            **self._base_env(),
+            "AGENT_MUX_TTY_POLICY": "allow_headless_test",
+            "AGENT_MUX_ATTACH_POLICY": "detached",
+        }
+        oneshot_cases = [
+            ["--version"],
+            ["--help"],
+            ["-p", "summarize diff"],
+            ["--settings", '{"theme":"dark-ansi"}', "mcp", "list"],
+            ["--settings", '{"theme":"dark-ansi"}', "plugin", "validate", "."],
+            ["exec", "run task"],
+            ["--no-mux"],
+        ]
+        for args in oneshot_cases:
+            res = subprocess.run(
+                [str(self.agent_mux), "exec", "--name", "claude", "--", str(self.echo_agent), *args],
+                cwd=str(self.project_dir),
+                env=tty_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertTrue(res.stdout.startswith("DIRECT:"), f"failed direct bypass for {args}: {res.stdout}")
+
+        # Verify exit codes propagate untouched.
+        fail_res = subprocess.run(
+            [str(self.agent_mux), "exec", "--name", "claude", "--", str(self.echo_agent), "--version"],
+            cwd=str(self.project_dir),
+            env={**tty_env, "FAKE_EXIT": "17"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(fail_res.returncode, 17)
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux binary required for layout tests")
+    def test_mux_breakout_toggles_and_preserves_live_agent_pid(self) -> None:
+        tty_env = {
+            **self._base_env(),
+            "AGENT_MUX_TTY_POLICY": "allow_headless_test",
+            "AGENT_MUX_ATTACH_POLICY": "detached",
+        }
+        launch = subprocess.run(
+            [str(self.agent_mux), "exec", "--name", "agy", "--", str(self.live_agent)],
+            cwd=str(self.project_dir),
+            env=tty_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        session = launch.stdout.strip()
+        self.assertEqual(session, "ws-demo-repo-agy")
+
+        # Wait briefly for pane process startup
+        time.sleep(0.15)
+        self.assertEqual(self._tmux("show-option", "-qv", "-t", session, "@project-dir"), str(self.project_dir.resolve()))
+
+        initial_panes = self._tmux(
+            "list-panes", "-t", f"{session}:0", "-F", "#{pane_id}|#{pane_pid}|#{@agent-harness}"
+        ).splitlines()
+        self.assertEqual(len(initial_panes), 1)
+        agent_pane_id, agent_pid, harness_tag = initial_panes[0].split("|")
+        self.assertEqual(harness_tag, "agy")
+
+        # 1. Breakout into Neovim workspace split (1 pane -> 2 panes)
+        subprocess.run(
+            [str(self.agent_mux), "toggle-nvim", f"{session}:0", agent_pane_id],
+            env=tty_env,
+            check=True,
+        )
+        panes_after_nvim = self._tmux(
+            "list-panes", "-t", f"{session}:0", "-F", "#{pane_id}|#{pane_pid}|#{@agent-drawer}|#{@agent-harness}"
+        ).splitlines()
+        self.assertEqual(len(panes_after_nvim), 2)
+        self.assertTrue(any(f"|{agent_pid}||agy" in line for line in panes_after_nvim))
+        self.assertTrue(any("|nvim|" in line for line in panes_after_nvim))
+
+        # 2. Second toggle-nvim zooms back to full-screen agent without killing nvim
+        subprocess.run(
+            [str(self.agent_mux), "toggle-nvim", f"{session}:0", agent_pane_id],
+            env=tty_env,
+            check=True,
+        )
+        self.assertEqual(self._tmux("display-message", "-p", "-t", f"{session}:0", "#{window_zoomed_flag}"), "1")
+        self.assertEqual(len(self._tmux("list-panes", "-t", f"{session}:0").splitlines()), 2)
+
+        # 3. Third toggle-nvim unzooms back to the 2-pane split
+        subprocess.run(
+            [str(self.agent_mux), "toggle-nvim", f"{session}:0", agent_pane_id],
+            env=tty_env,
+            check=True,
+        )
+        self.assertEqual(self._tmux("display-message", "-p", "-t", f"{session}:0", "#{window_zoomed_flag}"), "0")
+
+        # 4. Breakout shell drawer adds 3rd bottom pane while keeping agent PID alive
+        subprocess.run(
+            [str(self.agent_mux), "toggle-shell", f"{session}:0", agent_pane_id],
+            env=tty_env,
+            check=True,
+        )
+        panes_after_shell = self._tmux(
+            "list-panes", "-t", f"{session}:0", "-F", "#{pane_pid}|#{@agent-drawer}|#{@agent-harness}"
+        ).splitlines()
+        self.assertEqual(len(panes_after_shell), 3)
+        self.assertIn(f"{agent_pid}||agy", panes_after_shell)
+        self.assertTrue(any("|shell|" in line for line in panes_after_shell))
+
+        # 5. Concurrent launch in same directory allocates ws-demo-repo-agy-2 cleanly
+        launch2 = subprocess.run(
+            [str(self.agent_mux), "exec", "--name", "agy", "--", str(self.live_agent)],
+            cwd=str(self.project_dir),
+            env=tty_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        session2 = launch2.stdout.strip()
+        self.assertEqual(session2, "ws-demo-repo-agy-2")
+
+        # 6. promote-ide converts 1-pane session2 directly into 3-pane IDE layout preserving PID
+        s2_pane, s2_pid = self._tmux(
+            "list-panes", "-t", f"{session2}:0", "-F", "#{pane_id}|#{pane_pid}"
+        ).split("|")
+        subprocess.run(
+            [str(self.agent_mux), "promote-ide", f"{session2}:0", s2_pane],
+            env=tty_env,
+            check=True,
+        )
+        s2_panes = self._tmux(
+            "list-panes", "-t", f"{session2}:0", "-F", "#{pane_pid}|#{@agent-drawer}|#{@agent-harness}"
+        ).splitlines()
+        self.assertEqual(len(s2_panes), 3)
+        self.assertIn(f"{s2_pid}||agy", s2_panes)
+
+
+if __name__ == "__main__":
+    unittest.main()

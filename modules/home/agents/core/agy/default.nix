@@ -202,7 +202,12 @@ let
           ${pkgs.coreutils}/bin/mv "$target.tmp" "$target"
         fi
       fi
-      exec "${cfg.package}/bin/agy" "$@"
+      ${
+        if (config.programs.agent-mux.enable or false) then
+          ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name agy -- "${cfg.package}/bin/agy" "$@"''
+        else
+          ''exec "${cfg.package}/bin/agy" "$@"''
+      }
     }
 
     if [ "''${PROFILE_ROUTER_ACTIVE:-0}" = "1" ]; then

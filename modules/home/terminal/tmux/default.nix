@@ -79,7 +79,11 @@ in
         bind r source-file ~/.config/tmux/tmux.conf \; display-message "tmux reloaded"
         bind z confirm-before -p "kill-window? (y/n)" kill-window
         bind Z confirm-before -p "kill-session? (y/n)" kill-session
+        bind m resize-pane -Z
         bind e run-shell "code --toggle-picker '#{session_name}:#{window_index}'"
+        bind v run-shell "agent-mux toggle-nvim '#{session_name}:#{window_index}' '#{pane_id}'"
+        bind b run-shell "agent-mux toggle-shell '#{session_name}:#{window_index}' '#{pane_id}'"
+        bind V run-shell "agent-mux promote-ide '#{session_name}:#{window_index}' '#{pane_id}'"
       '';
     };
   };

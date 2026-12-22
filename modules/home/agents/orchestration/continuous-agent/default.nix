@@ -17,7 +17,12 @@ let
       pkgs.worktrunk
     ];
     text = ''
-      exec python3 "${./agent_loop.py}" "$@"
+      ${
+        if (config.programs.agent-mux.enable or false) then
+          ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name agent-loop -- python3 "${./agent_loop.py}" "$@"''
+        else
+          ''exec python3 "${./agent_loop.py}" "$@"''
+      }
     '';
   };
 in

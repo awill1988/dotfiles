@@ -27,6 +27,12 @@ let
       coreutils
     ];
     text = ''
+      ${lib.optionalString (config.programs.agent-mux.enable or false) ''
+        if [[ "''${AGENT_LAUNCH_MODE:-}" != "direct" ]]; then
+          exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "''${AGENT_MUX_NAME:-claude}" -- "$0" "$@"
+        fi
+      ''}
+
       # bypass socks proxy for claude and mcp servers
       unset ALL_PROXY all_proxy SOCKS_PROXY socks_proxy
 
@@ -112,6 +118,7 @@ let
     ];
     text = ''
       export DEVELOPER_PROFILE="work"
+      export AGENT_MUX_NAME="claude-secondary"
       export CLAUDE_CONFIG_DIR="${config.xdg.configHome}/claude-secondary"
       export ARRO_ENGINEERING_PATH="$HOME/projects/arro/arro-engineering"
       export ARRO_REPOS_PATH="$HOME/projects/arro"

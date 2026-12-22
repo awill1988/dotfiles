@@ -352,6 +352,9 @@
           catalog = self.upgradeCatalog.${system};
           repo_root = self;
         };
+        agent-mux = import ./modules/home/agents/orchestration/agent-mux/check.nix {
+          pkgs = import inputs.nixpkgs { inherit system; };
+        };
         ava-mcp = inputs.ava-mcp.checks.${system}.tests;
         flake-audit =
           let
@@ -388,6 +391,7 @@
         };
         home-agent-provider-status = self.homeManagerModules.home-agent-hold-up;
         home-agent-continuous = import ./modules/home/agents/orchestration/continuous-agent;
+        home-agent-mux = import ./modules/home/agents/orchestration/agent-mux;
         home-agent-disk-monitor = import ./modules/home/agents/orchestration/disk-monitor;
         home-agent-tools = import ./modules/home/agents/agent-tools;
         home-agent-local-ai = import ./modules/home/agents/local-ai;

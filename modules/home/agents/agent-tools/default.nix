@@ -20,6 +20,17 @@ let
     other_services:
       query_manager: true
   '';
+
+  harness2_pkg =
+    if (config.programs.agent-mux.enable or false) then
+      pkgs.writeShellApplication {
+        name = "harness2";
+        text = ''
+          exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name harness2 -- "${pkgs.harness2}/bin/harness2" "$@"
+        '';
+      }
+    else
+      pkgs.harness2;
 in
 {
   imports = [
@@ -73,7 +84,7 @@ in
       (optional cfg.enableDrawioMcp pkgs.drawio-mcp)
       ++ (optional cfg.enableFivetranMcp pkgs.fivetran-mcp-server)
       ++ (optional cfg.enableGithubMcp pkgs.github-mcp-server)
-      ++ (optional cfg.enableHarness2 pkgs.harness2);
+      ++ (optional cfg.enableHarness2 harness2_pkg);
 
     upgrade.targets =
       (optionalAttrs cfg.enableDrawioMcp {
