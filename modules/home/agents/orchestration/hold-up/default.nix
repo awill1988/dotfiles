@@ -54,6 +54,7 @@ let
     else
       null;
   state_dir = "${config.home.homeDirectory}/.local/state/hold-up";
+  inference_model = "${state_dir}/NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf";
   runtime_commands = {
     hold-up-inference = [
       "${package}/bin/hold-up"
@@ -243,17 +244,19 @@ in
       };
     })
     (lib.mkIf (pkgs.stdenv.isDarwin && cfg.enable && cfg.manageRuntime) {
-      launchd.agents = lib.mapAttrs (_: command: {
+      launchd.agents = lib.mapAttrs (name: command: {
         enable = true;
         config = {
           ProgramArguments = command;
           EnvironmentVariables = {
             HOLD_UP_STATE_DIR = state_dir;
           };
-          RunAtLoad = true;
-          KeepAlive = {
-            SuccessfulExit = false;
-          };
+          RunAtLoad = name != "hold-up-inference";
+          KeepAlive =
+            if name == "hold-up-inference" then
+              { PathState.${inference_model} = true; }
+            else
+              { SuccessfulExit = false; };
           ThrottleInterval = 60;
           ProcessType = "Background";
         };
@@ -261,7 +264,12 @@ in
     })
     (lib.mkIf (pkgs.stdenv.isLinux && cfg.enable && cfg.manageRuntime) {
       systemd.user.services = lib.mapAttrs (name: command: {
-        Unit.Description = name;
+        Unit = {
+          Description = name;
+        }
+        // lib.optionalAttrs (name == "hold-up-inference") {
+          ConditionPathExists = inference_model;
+        };
         Service = {
           ExecStart = lib.escapeShellArgs command;
           Environment = "HOLD_UP_STATE_DIR=${state_dir}";
