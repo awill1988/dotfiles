@@ -1,0 +1,33 @@
+name: WSL policy
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Test pinned Home Manager policy and portable operations
+        run: nix build --impure --no-link --file home/wsl/ci.nix
+  windows:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test policy, parser, private snapshots, and atomic updates
+        shell: ${{ matrix.shell }}
+        run: ./home/wsl/windows/test-policy.ps1

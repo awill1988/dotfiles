@@ -42,6 +42,10 @@ sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
 
 ### 2. WSL / Debian Linux (standalone user-space)
 
+See [Debian WSL policy](docs/wsl.md) for Windows networking/resource setup,
+explicit Debian system provisioning, protected USB automation, and recovery.
+Home Manager activation installs assets without changing Windows host policy.
+
 ```bash
 # Build and activate Home-Manager generation (no sudo required)
 nix --extra-experimental-features 'nix-command flakes' build .#homeConfigurations.wsl-debian-personal.activationPackage && ./result/activate
