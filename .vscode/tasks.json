@@ -17,7 +17,7 @@
     {
       "label": "Build: macOS",
       "type": "shell",
-      "command": "nix build .#darwinConfigurations.macbook-arm.system",
+      "command": "nix build .#darwinConfigurations.macbook-personal.system",
       "group": {
         "kind": "build",
         "isDefault": false
@@ -30,12 +30,31 @@
     {
       "label": "Activate: macOS",
       "type": "shell",
-      "command": "./result/sw/bin/darwin-rebuild switch --flake .#macbook-arm",
+      "command": "sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal",
       "group": "build",
       "presentation": {
         "reveal": "always",
         "panel": "new"
       }
+    },
+    {
+      "label": "Run: macOS posture",
+      "type": "shell",
+      "command": "./result/sw/bin/darwin-posture",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: macOS policy",
+      "type": "shell",
+      "command": "nix build --no-link .#checks.aarch64-darwin.darwin-policy",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Profile: macOS posture memory",
+      "type": "shell",
+      "command": "/usr/bin/time -l ./result/sw/bin/darwin-posture --format json",
+      "problemMatcher": []
     }
   ]
 }

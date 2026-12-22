@@ -5,7 +5,8 @@
   ...
 }:
 {
-  nix.settings.trusted-users = [ "@admin" ];
+  # Ordinary daemon access does not require Nix's root-equivalent trusted role.
+  # Retain nix-darwin's root-only trusted-users default, including at bootstrap.
 
   # Add shells installed by nix to /etc/shells file
   environment.shells = with pkgs; [
