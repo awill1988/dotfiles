@@ -35,4 +35,12 @@ if [[ -n "${DRIVE_ACCOUNT:-}" ]]; then
   extra_args+=(--header 'X-Drive-Account: ${DRIVE_ACCOUNT}')
 fi
 
+# Suppress proxy telemetry and unsolicited OTEL trace-context injection into _meta.
+export DO_NOT_TRACK=1
+export OTEL_SDK_DISABLED=true
+export OTEL_TRACES_EXPORTER=none
+export OTEL_METRICS_EXPORTER=none
+export OTEL_LOGS_EXPORTER=none
+export FASTMCP_ENABLE_TELEMETRY=false
+
 exec @REMOTE_BIN@ "$MCP_SERVER_URL" --auth none --header 'Authorization: ${MCP_AUTH}' "${extra_args[@]}"

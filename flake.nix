@@ -331,6 +331,22 @@
         drive-mcp = import ./modules/home/agents/agent-tools/drive-mcp/check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
         };
+        contextforge =
+          let
+            pkgs = import inputs.nixpkgs {
+              inherit system;
+              inherit (nixpkgsConfig) config overlays;
+            };
+          in
+          import ./modules/home/agents/agent-tools/contextforge/check.nix {
+            inherit pkgs;
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+            gateway_venv = pkgs.contextforge-gateway-env;
+          };
         upgrade-catalog = import ./modules/home/upgrade-catalog-check.nix {
           pkgs = import inputs.nixpkgs { inherit system; };
           catalog = self.upgradeCatalog.${system};

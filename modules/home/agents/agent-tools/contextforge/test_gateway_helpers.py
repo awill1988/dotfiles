@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import subprocess
@@ -15,6 +16,17 @@ def load_script(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        values[key.strip()] = val.strip()
+    return values
 
 
 class GatewayHelpersTest(unittest.TestCase):
@@ -73,6 +85,33 @@ class GatewayHelpersTest(unittest.TestCase):
             values = [line.split("=", 1)[1] for line in initial.decode().splitlines()]
             self.assertEqual(len(set(values)), 5)
             self.assertTrue(all(len(value) >= 64 for value in values))
+
+    def test_client_wrapper_template_disables_proxy_telemetry(self):
+        wrapper = (Path(__file__).parent / "scripts" / "client-wrapper.sh.tpl").read_text(encoding="utf-8")
+        for expected in (
+            "export DO_NOT_TRACK=1",
+            "export OTEL_SDK_DISABLED=true",
+            "export FASTMCP_ENABLE_TELEMETRY=false",
+        ):
+            self.assertIn(expected, wrapper)
+
+    def test_rendered_gateway_env_enforces_meta_limits_and_privacy(self):
+        env_path = os.environ.get("CONTEXTFORGE_GATEWAY_ENV")
+        if not env_path:
+            self.skipTest("CONTEXTFORGE_GATEWAY_ENV not provided outside Nix check")
+        env_map = parse_env_file(Path(env_path))
+        self.assertGreaterEqual(int(env_map["META_MAX_DEPTH"]), 8)
+        self.assertGreaterEqual(int(env_map["META_MAX_KEYS"]), 64)
+        self.assertGreaterEqual(int(env_map["META_MAX_BYTES"]), 16384)
+        self.assertEqual(env_map["OBSERVABILITY_ENABLED"], "false")
+        self.assertEqual(env_map["OTEL_ENABLE_OBSERVABILITY"], "false")
+        self.assertEqual(env_map["OTEL_SDK_DISABLED"], "true")
+        self.assertEqual(env_map["CPEX_CONTROL_TELEMETRY_ENABLED"], "false")
+        self.assertEqual(env_map["CPEX_CONTROL_TELEMETRY_DB_ENABLED"], "false")
+        self.assertEqual(env_map["DO_NOT_TRACK"], "1")
+        self.assertEqual(env_map["MCPGATEWAY_A2A_ENABLED"], "false")
+        if os.environ.get("CONTEXTFORGE_IS_DARWIN") == "1":
+            self.assertEqual(env_map.get("PROMPT_RENDER_ALLOW_INPROCESS_DEV"), "true")
 
 
 if __name__ == "__main__":

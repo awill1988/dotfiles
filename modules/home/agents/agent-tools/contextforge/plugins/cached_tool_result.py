@@ -24,7 +24,10 @@ import time
 from typing import Any, Dict, List, Optional
 
 # Third-Party
-import orjson
+try:
+    import meteorjson as orjson
+except ModuleNotFoundError:  # pragma: no cover - compatibility fallback
+    import orjson
 from pydantic import BaseModel, Field
 
 # First-Party

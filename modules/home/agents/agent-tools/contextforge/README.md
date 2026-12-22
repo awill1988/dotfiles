@@ -53,7 +53,7 @@ All stages are idempotent. Subsequent rebuilds skip directory creation and serve
 
 ## MCP server definitions
 
-Servers are defined once in `modules/home/programs/contextforge/mcp-servers.toml` and deployed to `~/.config/contextforge/mcp-servers.toml` via `xdg.configFile`. After a rebuild, run:
+Servers are defined once in `mcp-servers.toml` at the repository root and deployed to `~/.config/contextforge/mcp-servers.toml` via `xdg.configFile`. After a rebuild, run:
 
 ```bash
 contextforge-mcp-sync
@@ -193,7 +193,7 @@ OPNSENSE_SSH_HOST=10.0.0.1
 | darwin | launchd agent | `com.contextforge.gateway` |
 | linux | systemd user service | `contextforge-gateway.service` |
 
-Sources `gateway.env`, then execs `uvx --from mcp-contextforge-gateway mcpgateway`. Auth is disabled for admin API (`AUTH_REQUIRED=false`) but the virtual server `/mcp` endpoint requires JWT authentication (handled automatically by the setup service and wrapper).
+Sources `gateway.env` and locally generated `gateway-secrets.env`, runs Alembic migrations via `mcpgateway.bootstrap_db`, then execs the Nix-built (`uv2nix`) `mcpgateway` virtualenv binary. Authentication is enabled (`AUTH_REQUIRED=true`); setup and wrapper authenticate using the locally signed JWT token. Inbound `_meta` limits (`META_MAX_DEPTH`, `META_MAX_KEYS`, `META_MAX_BYTES`), observability/telemetry lockdown (`OBSERVABILITY_ENABLED=false`, `OTEL_SDK_DISABLED=true`, `CPEX_CONTROL_TELEMETRY_ENABLED=false`), and `MCPGATEWAY_A2A_ENABLED` are configured declaratively through `programs.contextforge`.
 
 ### Bridge supervisor (long-running)
 
@@ -224,6 +224,7 @@ Waits for the gateway health endpoint (60s timeout), creates a virtual server if
 
 | Command | Purpose |
 |---------|---------|
+| `mcpgw-diag` | inspect package versions, `_meta` limits, privacy flags, health, bridges, and recent errors |
 | `mcpgw-status` | check gateway health and print connection info |
 | `mcpgw-setup` | manual repair — re-creates virtual server and acquires token |
 | `mcpgw-bridges` | check bridge health (reads toml, curls each bridge port) |
@@ -234,13 +235,19 @@ Waits for the gateway health endpoint (60s timeout), creates a virtual server if
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `programs.contextforge.enable` | bool | `false` | enable the module |
+| `programs.contextforge.enable` | bool | `true` | enable the module |
 | `programs.contextforge.host` | str | `"127.0.0.1"` | gateway bind address |
 | `programs.contextforge.port` | port | `4444` | gateway bind port |
 | `programs.contextforge.ui_enabled` | bool | `true` | enable admin web UI |
 | `programs.contextforge.admin_api_enabled` | bool | `true` | enable admin REST API |
+| `programs.contextforge.a2a_routing` | enum | `"disabled"` | A2A cross-gateway routing (`disabled` or `enabled`) |
 | `programs.contextforge.log_level` | enum | `"INFO"` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `programs.contextforge.environment` | enum | `"development"` | `development`, `staging`, `production` |
+| `programs.contextforge.meta_limits.max_depth` | int | `8` | inbound MCP `_meta` max nesting depth (`META_MAX_DEPTH`) |
+| `programs.contextforge.meta_limits.max_keys` | int | `64` | inbound MCP `_meta` max keys (`META_MAX_KEYS`) |
+| `programs.contextforge.meta_limits.max_bytes` | int | `16384` | inbound MCP `_meta` max serialized bytes (`META_MAX_BYTES`) |
+| `programs.contextforge.protocol.client_connect_mode` | enum | `"legacy"` | `auto` or `legacy` (`MCP_CLIENT_CONNECT_MODE`) |
+| `programs.contextforge.protocol.inbound_protocol_mode` | enum | `"legacy"` | `auto` or `legacy` (`MCP_INBOUND_PROTOCOL_MODE`) |
 
 ## Caching
 
