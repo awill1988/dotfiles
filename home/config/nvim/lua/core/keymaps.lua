@@ -4,6 +4,13 @@ map("n", "<leader>aa", "<cmd>AgentStreamAccept<cr>", "Accept external changes")
 map("n", "<leader>ac", "<cmd>AgentStreamCancel<cr>", "Cancel agent task")
 map("n", "<leader>ar", "<cmd>AgentStreamResume<cr>", "Resume agent task")
 map("n", "<leader>ax", "<cmd>AgentStreamReject<cr>", "Reject manual external changes")
+map("n", "<leader>aw", function()
+	if vim.fn.getenv("TMUX") == vim.NIL or vim.fn.getenv("TMUX") == "" then
+		vim.notify("Not running inside tmux; launch with `ws` or an agent CLI for tmux breakout.", vim.log.levels.WARN)
+		return
+	end
+	vim.fn.system("agent-mux toggle-agent >/dev/null 2>&1")
+end, "Toggle AI agent tmux split")
 map("n", "]a", "<cmd>AgentStreamNextHunk<cr>", "Next external change")
 map("n", "[a", "<cmd>AgentStreamPrevHunk<cr>", "Previous external change")
 

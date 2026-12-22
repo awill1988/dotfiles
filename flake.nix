@@ -296,6 +296,9 @@
               else
                 self.homeConfigurations.wsl-debian-personal.config;
           };
+          agent-mux = import ./modules/home/agents/orchestration/agent-mux/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+          };
           agent-permissions = import ./modules/developer/permissions-check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
           };
@@ -398,6 +401,7 @@
         };
         home-agent-provider-status = self.homeManagerModules.home-agent-hold-up;
         home-agent-continuous = import ./modules/home/agents/orchestration/continuous-agent;
+        home-agent-mux = import ./modules/home/agents/orchestration/agent-mux;
         home-agent-disk-monitor = import ./modules/home/agents/orchestration/disk-monitor;
         home-agent-tools = import ./modules/home/agents/agent-tools;
         home-agent-local-ai = import ./modules/home/agents/local-ai;

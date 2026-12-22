@@ -41,6 +41,7 @@ def run_cmd(
     # Enforce zero data collection and telemetry shutdown
     full_env.update(
         {
+            "AGENT_LAUNCH_MODE": "direct",
             "DO_NOT_TRACK": "1",
             "DISABLE_TELEMETRY": "1",
             "CODEX_DISABLE_TELEMETRY": "1",

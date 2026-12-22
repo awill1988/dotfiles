@@ -32,16 +32,16 @@ function M.get_target_tmux_pane()
 		return nil
 	end
 
-	local handle = io.popen("tmux list-panes -F '#{pane_id}|#{pane_current_command}|#{pane_active}' 2>/dev/null")
+	local handle = io.popen("tmux list-panes -F '#{pane_id}|#{@agent-harness}|#{pane_current_command}|#{pane_active}' 2>/dev/null")
 	if not handle then
 		return nil
 	end
 
 	local panes = {}
 	for line in handle:lines() do
-		local id, cmd, active = line:match("([^|]+)|([^|]+)|([^|]+)")
-		if id then
-			table.insert(panes, { id = id, cmd = cmd, active = (active == "1") })
+		local id, harness, cmd, active = line:match("([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+		if id and id ~= "" then
+			table.insert(panes, { id = id, harness = harness or "", cmd = cmd or "", active = (active == "1") })
 		end
 	end
 	handle:close()
@@ -50,9 +50,9 @@ function M.get_target_tmux_pane()
 		return nil
 	end
 
-	-- If only 1 pane (Neovim alone in window), split a new right pane for agent/shell
+	-- If only 1 pane (Neovim alone in window), spawn the profile-routed agent split via agent-mux
 	if #panes == 1 then
-		local p = io.popen("tmux split-window -h -l 40% -P -F '#{pane_id}' 2>/dev/null")
+		local p = io.popen("agent-mux toggle-agent 2>/dev/null || tmux split-window -h -l 40% -P -F '#{pane_id}' 2>/dev/null")
 		if p then
 			local new_id = p:read("*l")
 			p:close()
@@ -60,14 +60,33 @@ function M.get_target_tmux_pane()
 		end
 	end
 
-	-- Look for an agent pane first (claude, codex, agy, etc.)
+	-- 1. Prefer panes explicitly tagged by agent-mux / code with @agent-harness
 	for _, pane in ipairs(panes) do
-		if not pane.active and (pane.cmd:match("claude") or pane.cmd:match("codex") or pane.cmd:match("agy") or pane.cmd:match("agent")) then
+		if not pane.active and pane.harness ~= "" then
 			return pane.id
 		end
 	end
 
-	-- Fall back to any non-active pane in the window
+	-- 2. Fall back to known agent / harness process names
+	for _, pane in ipairs(panes) do
+		if
+			not pane.active
+			and (
+				pane.cmd:match("claude")
+				or pane.cmd:match("codex")
+				or pane.cmd:match("agy")
+				or pane.cmd:match("antigravity")
+				or pane.cmd:match("opencode")
+				or pane.cmd:match("harness2")
+				or pane.cmd:match("niro")
+				or pane.cmd:match("agent")
+			)
+		then
+			return pane.id
+		end
+	end
+
+	-- 3. Fall back to any non-active pane in the window
 	for _, pane in ipairs(panes) do
 		if not pane.active then
 			return pane.id

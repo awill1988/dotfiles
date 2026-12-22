@@ -64,7 +64,12 @@ let
       export DO_NOT_TRACK=1
 
       if [ "''${PROFILE_ROUTER_ACTIVE:-0}" = "1" ]; then
-        exec "${base_package}/bin/opencode" "$@"
+        ${
+          if (config.programs.agent-mux.enable or false) then
+            ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name opencode -- "${base_package}/bin/opencode" "$@"''
+          else
+            ''exec "${base_package}/bin/opencode" "$@"''
+        }
       else
         export PROFILE_ROUTER_ACTIVE=1
         ${
@@ -75,7 +80,12 @@ let
               if command -v profile-router >/dev/null 2>&1; then
                 exec profile-router "$0" "$@"
               else
-                exec "${base_package}/bin/opencode" "$@"
+                ${
+                  if (config.programs.agent-mux.enable or false) then
+                    ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name opencode -- "${base_package}/bin/opencode" "$@"''
+                  else
+                    ''exec "${base_package}/bin/opencode" "$@"''
+                }
               fi
             ''
         }

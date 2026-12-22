@@ -649,7 +649,12 @@ let
         export OTEL_LOGS_EXPORTER=none
         export DO_NOT_TRACK=1
 
-        exec "${pkgs.opencode}/bin/opencode" "$@"
+        ${
+          if (config.programs.agent-mux.enable or false) then
+            ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "opencode-${p.name}" -- "${pkgs.opencode}/bin/opencode" "$@"''
+          else
+            ''exec "${pkgs.opencode}/bin/opencode" "$@"''
+        }
       '';
     };
 

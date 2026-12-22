@@ -271,25 +271,30 @@ in
           spawn_session() {
             local log="/tmp/code-spawn-$session.log"
             : >"$log"
-            local nvim_pane shell_pane agent_bin
+            local nvim_pane shell_pane agent_pane agent_bin agent_label
             agent_bin="$(resolve_agent_bin "$resolved_path")"
+            agent_label="$(basename "$agent_bin")"
             {
               nvim_pane=$("$tmux_bin" new-session -d -s "$session" -c "$resolved_path" \
                 -x "$cols" -y "$rows" \
                 -P -F '#{pane_id}' \
                 "$nvim_bin '+Neotree filesystem show position=left' .") \
                 || { echo "new-session failed" >&2; return 1; }
+              "$tmux_bin" set-option -p -t "$nvim_pane" "@agent-drawer" "nvim" >/dev/null 2>&1 || true
 
               shell_pane=$("$tmux_bin" split-window -v -l 30% \
                 -t "$nvim_pane" -c "$resolved_path" \
                 -P -F '#{pane_id}' \
                 "$shell_bin") \
                 || echo "shell split failed" >&2
+              [ -n "''${shell_pane:-}" ] && "$tmux_bin" set-option -p -t "$shell_pane" "@agent-drawer" "shell" >/dev/null 2>&1 || true
 
-              "$tmux_bin" split-window -h -l 50% \
+              agent_pane=$("$tmux_bin" split-window -h -l 50% \
                 -t "$shell_pane" -c "$resolved_path" \
-                "$agent_bin" \
+                -P -F '#{pane_id}' \
+                "env AGENT_LAUNCH_MODE=direct $agent_bin") \
                 || echo "agent split failed ($agent_bin)" >&2
+              [ -n "''${agent_pane:-}" ] && "$tmux_bin" set-option -p -t "$agent_pane" "@agent-harness" "$agent_label" >/dev/null 2>&1 || true
 
               "$tmux_bin" select-pane -t "$nvim_pane" || true
 

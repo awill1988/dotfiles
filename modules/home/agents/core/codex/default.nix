@@ -101,7 +101,12 @@ let
             ;;
         esac
 
-        exec "${cfg.package}/bin/codex" "$@"
+        ${
+          if (config.programs.agent-mux.enable or false) then
+            ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name codex -- "${cfg.package}/bin/codex" "$@"''
+          else
+            ''exec "${cfg.package}/bin/codex" "$@"''
+        }
       }
 
       if [ "''${PROFILE_ROUTER_ACTIVE:-0}" = "1" ]; then
