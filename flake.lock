@@ -336,6 +336,28 @@
         "type": "github"
       }
     },
+    "mac-ci": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798045714,
+        "narHash": "sha256-Me65eOGKrxKQuwdkJg0mFwhUaoLBPat/PiJACKw/32A=",
+        "ref": "agent-loop/fleet",
+        "rev": "e5ddd151adccb6ae052befbf002dd46eee7246c2",
+        "revCount": 3,
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/mac-ci.git"
+      },
+      "original": {
+        "ref": "agent-loop/fleet",
+        "rev": "e5ddd151adccb6ae052befbf002dd46eee7246c2",
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/mac-ci.git"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1788690626,
@@ -540,6 +562,7 @@
         "hold-up": "hold-up",
         "home-manager": "home-manager",
         "mac-app-util": "mac-app-util",
+        "mac-ci": "mac-ci",
         "nixpkgs": "nixpkgs_5",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "prompts": "prompts",

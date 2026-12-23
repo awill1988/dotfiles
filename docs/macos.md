@@ -210,3 +210,17 @@ Darwin store optimisation remains disabled because of the documented APFS
 failure in `system/common.nix:35`. Spotlight exclusion remains limited to
 `/nix`. Sandbox builds, FSKit migration, outbound filtering, Homebrew pinning,
 and concurrency tuning require separate compatibility or measurement trials.
+
+## Isolated CI workers
+
+The personal host imports the pinned private `awill1988/mac-ci` controller.
+The separate `mac-runner` target includes Tart, Softnet and a restricted worker
+entry point without loading the personal Home Manager profile. Build on a
+trusted host with access to the pinned sources using
+`nix build --no-link .#darwinConfigurations.mac-runner.system`.
+
+Do not copy personal GitHub credentials to a worker. Provision the service
+account, pinned SSH identity, privileged network helper and guest images
+following the pinned project's README before enrollment. Never switch the
+personal laptop to the worker target. Roll back by draining enrolled machines
+and restoring the previous pin.

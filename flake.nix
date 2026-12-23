@@ -27,6 +27,10 @@
       flake = false;
     };
 
+    mac-ci = {
+      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=agent-loop/fleet&rev=e5ddd151adccb6ae052befbf002dd46eee7246c2";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+    };
     whip-it = {
       url = "git+ssh://git@github.com/awill1988/whip-it.git?ref=main";
       flake = false;
@@ -195,9 +199,21 @@
           ];
         };
 
+        mac-runner = darwinSystem {
+          system = "aarch64-darwin";
+          modules = [
+            inputs.mac-ci.darwinModules.default
+            {
+              system.stateVersion = 5;
+              programs.mac-ci.role = "worker";
+            }
+          ];
+        };
+
         macbook-personal = darwinSystem {
           system = "aarch64-darwin";
           modules = nixDarwinCommonModules ++ [
+            inputs.mac-ci.darwinModules.default
             ./system/darwin/host-mac.nix
             {
               users.primaryUser = {
