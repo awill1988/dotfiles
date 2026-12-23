@@ -116,21 +116,28 @@ class TestDuplicatesAndRepoScan(unittest.TestCase):
         self.assertEqual(len(dups), 1)
         self.assertEqual(dups[0]["shared_binaries"], ["node", "npm"])
 
-    def test_repo_scan_skips_venv_noise(self) -> None:
+    def test_repo_scan_skips_venv_noise_and_cmds_catalog_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             venv_file = repo / "app" / ".venv" / "lib" / "pygments.py"
             venv_file.parent.mkdir(parents=True)
             venv_file.write_text("qemu gradle snowflake", encoding="utf-8")
+            cmds_catalog = repo / "modules" / "home" / "terminal" / "shell" / "cmds.py"
+            cmds_catalog.parent.mkdir(parents=True)
+            cmds_catalog.write_text('CURATED_PURPOSES = {"socat": "relay", "wget": "fetch"}\n', encoding="utf-8")
             real_cfg = repo / "mcp-servers.toml"
             real_cfg.write_text("command = 'inkscape'\n", encoding="utf-8")
 
             records = [
                 fa.PackageRecord(name="qemu", source="nix-home", binaries=["qemu"]),
+                fa.PackageRecord(name="socat", source="nix-home", binaries=["socat"]),
+                fa.PackageRecord(name="wget", source="nix-home", binaries=["wget"]),
                 fa.PackageRecord(name="inkscape", source="cask", binaries=["inkscape"]),
             ]
             refs = fa.scan_repo_declarations_and_refs(repo, records, repo)
             self.assertNotIn("qemu", refs)
+            self.assertNotIn("socat", refs)
+            self.assertNotIn("wget", refs)
             self.assertEqual(refs["inkscape"], ["mcp-servers.toml"])
 
 

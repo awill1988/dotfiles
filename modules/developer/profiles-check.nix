@@ -27,9 +27,7 @@ let
             };
           };
           profiles = {
-            personal = {
-              isPrimary = true;
-            };
+            personal = { };
             parent_work = {
               agents.code = "claude";
               aws.profile = "work-staging";
@@ -89,6 +87,7 @@ pkgs.runCommand "developer-profiles-contracts"
     nativeBuildInputs = [
       pkgs.python3
       pkgs.bash
+      pkgs.git
       pkgs.coreutils
     ];
   }
@@ -120,14 +119,38 @@ pkgs.runCommand "developer-profiles-contracts"
 
     # 2. Verify runtime profile-router CWD routing, folderOverrides, and local.env precedence
     tmphome="$(mktemp -d)"
-    export HOME="$tmphome"
-    export XDG_CONFIG_HOME="$tmphome/.config"
+    export HOME="$(cd "$tmphome" && pwd -P)"
+    export XDG_CONFIG_HOME="$HOME/.config"
     unset DEVELOPER_PROFILE AWS_PROFILE AWS_REGION AWS_CONFIG_FILE DRIVE_ACCOUNT SECURITY_AUDIT_ACTIVE
 
     mkdir -p "$HOME/projects/awill1988/demo"
     mkdir -p "$HOME/projects/arro/banking"
     mkdir -p "$HOME/projects/arro/security-audit/nested"
     mkdir -p "$HOME/.local/share/linkedin-profile-manager/career/sources/personal"
+
+    mkdir -p "$HOME/projects/yourmood.ai/demo" "$HOME/projects/arro-other"
+    ln -s "$HOME/projects/arro" "$HOME/work link"
+    hook=${home_config.xdg.configFile."profile-router/activate.sh".source}
+    direnvrc=${home_config.xdg.configFile."direnv/direnvrc".source}
+    export GIT_AUTHOR_NAME="Test Owner"
+    ${pkgs.zsh}/bin/zsh -f ${./test-routing.sh} "$hook" "$direnvrc"
+    PROMPT_COMMAND="true;" ${pkgs.bash}/bin/bash --noprofile --norc ${./test-routing.sh} "$hook" "$direnvrc"
+    ${pkgs.bash}/bin/bash --noprofile --norc -ec '
+      PROMPT_COMMAND=(true :)
+      source "$1"
+      source "$1"
+      test "''${PROMPT_COMMAND[*]}" = "true : _dotfiles_check_profile"
+    ' bash "$hook"
+    (
+      cd "$HOME"
+      export DEVELOPER_PROFILE=work
+      test "$(${profileRouter}/bin/profile-router --show-profile)" = personal
+      ${profileRouter}/bin/profile-router --explain | grep -q '^rule=host default$'
+      if ${profileRouter}/bin/profile-router --doctor; then exit 1; fi
+      mkdir -p "$XDG_CONFIG_HOME/aws"
+      touch "$XDG_CONFIG_HOME/aws/config"
+      ${profileRouter}/bin/profile-router --doctor
+    )
 
     out_personal="$(cd "$HOME/projects/awill1988/demo" && "${profileRouter}/bin/profile-router" --show-env)"
     echo "$out_personal" | grep -q '^DEVELOPER_PROFILE=personal$'

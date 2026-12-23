@@ -48,7 +48,7 @@ in
         set -g display-time 3000
         set -g set-titles on
         set -g mouse on
-        setw -g remain-on-exit failed
+        setw -g remain-on-exit off
         bind ? show-messages
         set -g @continuum-restore 'on'
         set -g @resurrect-capture-pane-contents 'on'

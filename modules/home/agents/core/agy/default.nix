@@ -46,7 +46,7 @@ let
       };
       usageIndicators = [ "context" ];
       agentMode = "plan";
-      colorScheme = "terminal";
+      colorScheme = "terminal-current";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
         if config ? developer && (config.developer.resolvedBaseline or null) != null then
@@ -94,7 +94,7 @@ let
       };
       usageIndicators = [ "context" ];
       agentMode = "plan";
-      colorScheme = "terminal";
+      colorScheme = "terminal-current";
       model = "Gemini 4 Carbon (Medium)";
       permissions = permsLib.toAgyPermissions (
         if config ? developer && config.developer.resolvedProfiles ? work then
@@ -323,7 +323,6 @@ in
     };
 
     programs.zsh.shellAliases = {
-      g = "agy";
       gemini = "agy";
     };
   };

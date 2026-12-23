@@ -19,7 +19,7 @@ in
   options.modules.languages.elixir = {
     enable = mkOption {
       type = types.bool;
-      default = true;
+      default = false;
       description = "Enable Elixir / Erlang OTP runtime.";
     };
   };

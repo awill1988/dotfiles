@@ -33,6 +33,7 @@ in
     home.packages = with pkgs; [
       inconsolata # extra monospace
       noto-fonts-cjk-sans # CJK support
+      noto-fonts-color-emoji # emoji glyphs
       nerd-fonts.droid-sans-mono
       nerd-fonts.sauce-code-pro
       font-awesome_5

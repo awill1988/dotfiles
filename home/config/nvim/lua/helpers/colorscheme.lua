@@ -10,66 +10,19 @@ local function read_file(path)
 	return content
 end
 
-local function get_env_palette()
-	local palette = {}
-	for index = 0, 15 do
-		local suffix = string.format("%02X", index)
-		local color = vim.env["NVIM_THEME_BASE" .. suffix] or os.getenv("NVIM_THEME_BASE" .. suffix)
-		if not color or color == "" then
-			return nil
-		end
-		palette["base" .. suffix] = color
-	end
-	return palette
+local function state_dir()
+	return vim.fn.expand("~/.local/state/theme")
 end
 
-local function get_stylix_palette()
-	local path = vim.fn.expand("~/.config/stylix/palette.json")
-	local content = read_file(path)
+local function snapshot()
+	local content = read_file(state_dir() .. "/theme.json")
 	if not content or content == "" then
 		return nil
 	end
 	local ok, data = pcall(vim.json.decode, content)
-	if not ok or type(data) ~= "table" or not data.base00 then
-		return nil
+	if ok and type(data) == "table" and type(data.base16) == "table" and data.slug then
+		return data
 	end
-	local palette = {}
-	for index = 0, 15 do
-		local suffix = string.format("%02X", index)
-		local raw = data["base" .. suffix]
-		if raw then
-			palette["base" .. suffix] = raw:match("^#") and raw or ("#" .. raw)
-		end
-	end
-	return {
-		palette = palette,
-		slug = data.slug,
-		scheme = data.scheme,
-	}
-end
-
-local function get_active_polarity()
-	local state_path = vim.fn.expand("~/.local/state/theme/polarity")
-	local state_content = read_file(state_path)
-	if state_content and state_content ~= "" then
-		local pol = state_content:gsub('["\r\n%s]', "")
-		if pol == "dark" or pol == "light" then
-			return pol
-		end
-	end
-	return nil
-end
-
-local function get_active_theme_file()
-	local state_path = vim.fn.expand("~/.local/state/theme/active-theme")
-	local state_content = read_file(state_path)
-	if state_content and state_content ~= "" then
-		local theme = state_content:gsub('["\r\n%s]', "")
-		if theme ~= "" then
-			return theme
-		end
-	end
-
 	return nil
 end
 
@@ -141,56 +94,13 @@ local function apply_base16(palette)
 	end
 end
 
-local function apply_native_theme(theme_name, polarity)
-	local lower = (theme_name or ""):lower()
-	if lower:find("gruvbox") then
-		local ok, gruvbox = pcall(require, "gruvbox")
-		if ok and gruvbox.setup then
-			gruvbox.setup({ contrast = "" })
-		end
-		return pcall(vim.cmd.colorscheme, "gruvbox")
-	elseif lower:find("catppuccin") then
-		local ok, catppuccin = pcall(require, "catppuccin")
-		local variant = polarity == "light" and "catppuccin-latte" or "catppuccin-mocha"
-		if ok and catppuccin.setup then
-			catppuccin.setup({ flavour = polarity == "light" and "latte" or "mocha" })
-		end
-		return pcall(vim.cmd.colorscheme, variant)
-	elseif lower:find("rose%-pine") or lower:find("rose_pine") then
-		local variant = polarity == "light" and "rose-pine-dawn" or "rose-pine"
-		return pcall(vim.cmd.colorscheme, variant)
-	elseif lower:find("everforest") then
-		return pcall(vim.cmd.colorscheme, "everforest")
-	elseif lower:find("melange") then
-		return pcall(vim.cmd.colorscheme, "melange")
-	end
-	return false
-end
-
 function M.apply()
-	local env_palette = get_env_palette()
-	local stylix_data = get_stylix_palette()
-	local file_theme = get_active_theme_file()
-	local env_theme = vim.env.ACTIVE_THEME
-
-	local theme_name
-	local polarity
-	local palette
-
-	local state_polarity = get_active_polarity()
-
-	if env_palette then
-		palette = env_palette
-		theme_name = file_theme or env_theme or "stylix"
-		polarity = state_polarity or vim.env.NVIM_THEME_POLARITY or detect_polarity(env_palette.base00, theme_name)
-	else
-		palette = stylix_data and stylix_data.palette
-		theme_name = file_theme or env_theme or (stylix_data and stylix_data.slug) or "catppuccin-mocha"
-		polarity = state_polarity
-			or (palette and palette.base00 and detect_polarity(palette.base00, theme_name))
-			or detect_polarity(nil, theme_name)
-	end
-	polarity = polarity or "dark"
+	local current = snapshot()
+	local palette = current and current.base16 or nil
+	local theme_name = (current and current.slug) or vim.env.ACTIVE_THEME or "evergreen-noel-dark"
+	local polarity = (current and current.polarity)
+		or vim.env.NVIM_THEME_POLARITY
+		or detect_polarity(palette and palette.base00, theme_name)
 
 	vim.opt.background = polarity
 
@@ -199,12 +109,8 @@ function M.apply()
 		vim.opt.runtimepath:prepend(base16_path)
 	end
 
-	local applied_native = apply_native_theme(theme_name, polarity)
-	if palette and (not applied_native or env_palette) then
+	if palette then
 		apply_base16(palette)
-	end
-
-	if palette and env_palette then
 		vim.api.nvim_set_hl(0, "Normal", { bg = palette.base00, fg = palette.base05 })
 	end
 
@@ -213,7 +119,7 @@ function M.apply()
 end
 
 function M.toggle()
-	vim.fn.jobstart({ "theme-switch", "toggle-mode" }, {
+	vim.fn.jobstart({ "theme", "toggle-mode" }, {
 		on_exit = function(_, code)
 			if code == 0 then
 				M.apply()
@@ -223,44 +129,29 @@ function M.toggle()
 end
 
 function M.auto_sync()
-	local file_theme = get_active_theme_file()
-	local stylix_data = get_stylix_palette()
-	local target_polarity = nil
-	if stylix_data and stylix_data.palette then
-		target_polarity = detect_polarity(stylix_data.palette.base00, file_theme or stylix_data.slug)
-	elseif file_theme then
-		target_polarity = detect_polarity(nil, file_theme)
-	end
-
-	if target_polarity and target_polarity ~= vim.o.background then
-		M.apply()
-	elseif file_theme and vim.g.colors_name and file_theme ~= vim.g.colors_name then
+	local current = snapshot()
+	if current and (current.slug ~= vim.g.colors_name or current.polarity ~= vim.o.background) then
 		M.apply()
 	end
 end
 
-local active_watchers = {}
+local watcher
 
 function M.setup_auto_sync()
-	local watch_paths = {
-		vim.fn.expand("~/.config/stylix/palette.json"),
-		vim.fn.expand("~/.local/state/theme/active-theme"),
-		vim.fn.expand("~/.local/state/theme/polarity"),
-	}
-
-	for _, path in ipairs(watch_paths) do
-		if vim.fn.filereadable(path) == 1 and not active_watchers[path] then
-			local fs_event = vim.uv.new_fs_event()
-			if fs_event then
-				local ok = pcall(fs_event.start, fs_event, path, {}, vim.schedule_wrap(function(err, _, _)
-					if not err then
+	local dir = state_dir()
+	-- Watch the directory because `theme` replaces theme.json atomically.
+	if not watcher and vim.fn.isdirectory(dir) == 1 then
+		watcher = vim.uv.new_fs_event()
+		if watcher then
+			watcher:start(
+				dir,
+				{},
+				vim.schedule_wrap(function(err, filename)
+					if not err and filename == "theme.json" then
 						M.apply()
 					end
-				end))
-				if ok then
-					active_watchers[path] = fs_event
-				end
-			end
+				end)
+			)
 		end
 	end
 
@@ -280,7 +171,7 @@ function M.setup_auto_sync()
 				string.format("Theme reloaded: %s (%s)", vim.g.colors_name or "default", vim.o.background),
 				vim.log.levels.INFO
 			)
-		end, { desc = "Reload active theme from dotfiles / stylix" })
+		end, { desc = "Reload active theme from ~/.local/state/theme/theme.json" })
 	end
 end
 

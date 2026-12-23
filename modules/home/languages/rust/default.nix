@@ -71,7 +71,6 @@ in
             "llvm-tools-preview"
           ];
         })
-        cargo-cache
         cargo-sweep
         cargoSweepAll
       ]

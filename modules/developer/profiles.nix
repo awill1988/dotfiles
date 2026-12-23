@@ -170,7 +170,7 @@ let
     sessionEnv = mkOption {
       type = types.attrsOf types.str;
       default = { };
-      description = "Environment variables exported in every shell, independent of cwd routing";
+      description = "Shell variables exported while this profile is active";
     };
 
     agents = {
@@ -401,11 +401,6 @@ let
           default = null;
           description = "Parent profile name to extend (defaults to baseline)";
         };
-        isPrimary = mkOption {
-          type = types.bool;
-          default = false;
-          description = "Whether this profile is default fallback";
-        };
         pathPrefixes = mkOption {
           type = types.listOf types.str;
           default = [ ];
@@ -434,6 +429,11 @@ let
         homeDirectory = mkOption {
           type = types.str;
           description = "Home directory path";
+        };
+        availableProfiles = mkOption {
+          type = types.listOf types.str;
+          default = [ ];
+          description = "Developer identities installed on this host.";
         };
         primaryProfile = mkOption {
           type = types.str;
@@ -476,6 +476,16 @@ let
 in
 {
   options.developer = {
+    unavailableRoots = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = "Project roots reserved for identities excluded from this machine.";
+    };
+    defaultProfile = mkOption {
+      type = types.str;
+      default = config.developer.hosts.${config.developer.hostName}.primaryProfile or "personal";
+      description = "Fallback selected by the active host.";
+    };
     profileRouter = mkOption {
       type = types.nullOr types.package;
       default = null;

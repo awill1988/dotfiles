@@ -206,7 +206,7 @@ REDIR_ONLY_RE = re.compile(r"^(?:\d*>>?|\d*<&?|\d*>&?|<|<<<?|&>>?)$")
 SUBSHELL_CMD_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`|<\(([^()]+)\)|>\(([^()]+)\)")
 VALID_CMD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.@+-]*$")
 
-# Built-in derivations injected automatically by nix-darwin / home-manager / stylix
+# Built-in derivations injected automatically by nix-darwin / home-manager
 # rather than explicitly requested by user modules.
 SYSTEM_INJECTED_PACKAGES: frozenset[str] = frozenset(
     {
@@ -1554,9 +1554,9 @@ def scan_repo_declarations_and_refs(
             if ext == ".nix":
                 nix_files.append((rel, txt))
             else:
-                # Exclude test fixtures and starship prompt-theme icons from counting as functional usage.
+                # Exclude test fixtures, starship prompt-theme icons, and static command catalog metadata.
                 if (
-                    rel == "home/config/starship.toml"
+                    rel in {"home/config/starship.toml", "modules/home/terminal/shell/cmds.py"}
                     or fname.startswith("test_")
                     or fname.endswith("_spec.lua")
                 ):

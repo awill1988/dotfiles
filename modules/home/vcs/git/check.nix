@@ -6,6 +6,7 @@ let
     config = {
       modules.vcs.git.enable = true;
       xdg.configHome = "/tmp/xdg-config";
+      developer.defaultProfile = "personal";
       developer.resolvedProfiles = { };
     };
   };
@@ -26,7 +27,8 @@ in
 assert content.programs.git.settings.alias.aicommit == "!git-aicommit";
 assert content.programs.git.settings.alias.shamend == "!git-shamend";
 assert !(content.programs.git.settings.alias ? ccommit);
-assert content.home.shellAliases.aicommit == "git aicommit";
+assert !(content.programs.git.settings.alias ? arro-prs);
+assert !((content.home.shellAliases or { }) ? aicommit);
 pkgs.runCommand "git-signing-contracts"
   {
     nativeBuildInputs = [

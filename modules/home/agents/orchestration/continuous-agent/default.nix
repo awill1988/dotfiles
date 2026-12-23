@@ -64,10 +64,5 @@ in
       agent_loop_pkg
       pkgs.worktrunk
     ];
-
-    programs.zsh.shellAliases = {
-      loop = "agent-loop";
-      aloop = "agent-loop";
-    };
   };
 }

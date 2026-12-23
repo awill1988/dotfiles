@@ -32,15 +32,15 @@ function M.get_target_tmux_pane()
 		return nil
 	end
 
-	local handle = io.popen("tmux list-panes -F '#{pane_id}|#{@agent-harness}|#{pane_current_command}|#{pane_active}' 2>/dev/null")
+	local handle = io.popen("tmux list-panes -F '#{pane_id}|#{@agent-harness}|#{pane_current_command}|#{pane_active}|#{pane_dead}' 2>/dev/null")
 	if not handle then
 		return nil
 	end
 
 	local panes = {}
 	for line in handle:lines() do
-		local id, harness, cmd, active = line:match("([^|]*)|([^|]*)|([^|]*)|([^|]*)")
-		if id and id ~= "" then
+		local id, harness, cmd, active, dead = line:match("([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+		if id and id ~= "" and dead ~= "1" then
 			table.insert(panes, { id = id, harness = harness or "", cmd = cmd or "", active = (active == "1") })
 		end
 	end

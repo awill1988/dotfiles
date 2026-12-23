@@ -179,8 +179,8 @@ in
                   fi
                   if [ -n "''${proj_dir:-}" ] && [ -d "$proj_dir" ]; then
                     nvim_pane=$("$tmux_bin" list-panes -t "$target" \
-                      -F '#{pane_id} #{pane_current_command}' 2>/dev/null \
-                      | awk '$2=="nvim"{print $1; exit}')
+                      -F '#{pane_id} #{pane_current_command} #{pane_dead}' 2>/dev/null \
+                      | awk '$2=="nvim" && $3!="1"{print $1; exit}')
                     if [ -n "$nvim_pane" ]; then
                       "$tmux_bin" switch-client -t "$target" 2>/dev/null || true
                       "$tmux_bin" send-keys -t "$nvim_pane" Escape || true
@@ -280,6 +280,7 @@ in
                 -P -F '#{pane_id}' \
                 "$nvim_bin '+Neotree filesystem show position=left' .") \
                 || { echo "new-session failed" >&2; return 1; }
+              "$tmux_bin" set-window-option -t "$session" remain-on-exit off >/dev/null 2>&1 || true
               "$tmux_bin" set-option -p -t "$nvim_pane" "@agent-drawer" "nvim" >/dev/null 2>&1 || true
 
               shell_pane=$("$tmux_bin" split-window -v -l 30% \
@@ -306,8 +307,8 @@ in
 
           session_is_stale() {
             local panes
-            panes=$("$tmux_bin" list-panes -t "$session" -F '#{pane_current_command}' 2>/dev/null) || return 0
-            printf '%s\n' "$panes" | grep -q '^nvim$' || return 0
+            panes=$("$tmux_bin" list-panes -t "$session" -F '#{pane_current_command} #{pane_dead}' 2>/dev/null) || return 0
+            printf '%s\n' "$panes" | grep -q '^nvim 0$' || return 0
             return 1
           }
 

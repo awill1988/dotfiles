@@ -44,6 +44,19 @@ in
       system = "aarch64-darwin";
       homeDirectory = "/Users/adam";
       primaryProfile = "personal";
+      availableProfiles = [
+        "personal"
+        "work"
+        "yourmoodai"
+      ];
+    };
+
+    "macbook-work" = {
+      username = "adam";
+      system = "aarch64-darwin";
+      homeDirectory = "/Users/adam";
+      primaryProfile = "work";
+      availableProfiles = [ "work" ];
     };
 
     "wsl-debian-personal" = {
@@ -51,13 +64,17 @@ in
       system = "x86_64-linux";
       homeDirectory = "/home/adam";
       primaryProfile = "personal";
+      availableProfiles = [
+        "personal"
+        "work"
+        "yourmoodai"
+      ];
     };
   };
 
   # Layer 2: Developer Profiles Matrix
   profiles = {
     personal = {
-      isPrimary = true;
       pathPrefixes = [
         "~/projects/personal"
         "~/projects/awill1988"
@@ -82,7 +99,7 @@ in
         region = "us-west-2";
         configFile = "~/projects/arro/.aws/config";
       };
-      agents.code = "claude";
+      agents.code = "claude-secondary";
       agents.codex.enable = false;
       agents.continuousLoop.allowedModels = [ "claude-secondary" ];
       agents.claude = {

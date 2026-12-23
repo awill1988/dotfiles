@@ -1,5 +1,8 @@
 # macOS policy
 
+The [work Mac](../README.md#work-macbook) runs standalone Home Manager.
+The system policy and recovery commands below apply to personal Macs only.
+
 `macbook-personal` applies the Darwin policy through
 `system/darwin/system.nix:6`. Bootstrap configures Nix and shells without applying
 desktop preferences. Neither target grants macOS administrators Nix daemon
@@ -85,7 +88,11 @@ Darwin and Nixpkgs inputs. It evaluates the shared policy on a synthetic user,
 without fetching unrelated application inputs or activating system settings.
 The flake's `darwin-policy` check additionally checks the full real host.
 
-## Activate and verify
+## Save a personal Mac checkpoint
+
+Run this from the checkout after building the personal system. It requires
+an existing nix-darwin installation with `/run/current-system`. For a first
+install, keep a full Mac backup and go directly to [activation](#activate-and-verify).
 
 Prepare a private snapshot before switching. The command captures only selected
 managed preference keys, preserving typed values and absence; firewall modes
@@ -99,8 +106,6 @@ policy_snapshot="$HOME/.local/state/darwin-policy/$(date -u +%Y%m%dT%H%M%SZ)"
 ./result/sw/bin/darwin-policy-recovery prepare "$policy_snapshot"
 nix-store --query --roots "$(readlink "$policy_snapshot/generation")"
 nix-store --query --roots "$(readlink "$policy_snapshot/recovery")"
-sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
-./result/sw/bin/darwin-posture
 ```
 
 The directory has mode `0700` and `snapshot.json` has mode `0600`. Repeating
@@ -109,7 +114,18 @@ use a new directory for a subsequent rollout. An incomplete snapshot is never
 overwritten or treated as ready. The editor's preparation task prompts for a
 snapshot name. Snapshot capture and rooting do not activate the proposed policy.
 
-Activation requires root; posture inspection does not. Verification must include
+Save the printed snapshot path for [rollback](#rollback). If preparation
+failed, stop before switching.
+
+## Activate and verify
+
+```sh
+sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
+./result/sw/bin/darwin-posture
+```
+
+Use administrator privileges for the switch. Run the posture check from
+your normal login. Verification must include
 the following behaviours in addition to preference readback:
 
 1. Lock manually, start the screen saver, and sleep/wake. Confirm immediate
@@ -213,14 +229,28 @@ and concurrency tuning require separate compatibility or measurement trials.
 
 ## Isolated CI workers
 
-The personal host imports the pinned private `awill1988/mac-ci` controller.
-The separate `mac-runner` target includes Tart, Softnet and a restricted worker
-entry point without loading the personal Home Manager profile. Build on a
-trusted host with access to the pinned sources using
-`nix build --no-link .#darwinConfigurations.mac-runner.system`.
+Keep the personal laptop on `macbook-personal`. It runs the controller
+and can host a disposable guest. Use `mac-runner` only on the second
+Mac. It has no personal Home Manager profile. Build on a trusted host
+with access to the private input before switching either system.
 
-Do not copy personal GitHub credentials to a worker. Provision the service
-account, pinned SSH identity, privileged network helper and guest images
-following the pinned project's README before enrollment. Never switch the
-personal laptop to the worker target. Roll back by draining enrolled machines
-and restoring the previous pin.
+```sh
+nix build --no-link .#darwinConfigurations.macbook-personal.system
+nix build --no-link .#darwinConfigurations.mac-runner.system
+```
+
+Review administrator activation first. It provisions `_macci` with
+UID and GID 470, a restricted privileged Softnet binary and a fixed
+worker command. Only the hybrid operator can invoke that command locally
+without a password as `_macci`. Keep personal credentials on the controller.
+
+Follow the [pinned worker guide](https://github.com/awill1988/mac-ci/blob/2f3a1bbacb0d8c87e2342f166b4c6de4b3c23b3b/README.md)
+for image requirements and SSH restrictions. From a trusted organization
+checkout, run `mac-ci setup hybrid`, then `mac-ci smoke savior` and
+`mac-ci doctor`. On the second Mac run `mac-ci setup worker` and pin
+its SSH host key. On the controller run `mac-ci enroll ALIAS` and repeat
+the smoke test. Confirm one job only after reviewing its revision.
+
+To roll back, drain active jobs with `mac-ci uninstall`, remove the worker
+key, disable the managed helper as described in the guide and revert the
+Darwin generation. The controller preserves evidence and guest templates.

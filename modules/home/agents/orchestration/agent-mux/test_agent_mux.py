@@ -75,6 +75,7 @@ class AgentMuxTests(unittest.TestCase):
         env = os.environ.copy()
         env.pop("TMUX", None)
         env.pop("CI", None)
+        env.pop("AGENT_LAUNCH_MODE", None)
         env["TERM"] = "xterm-256color"
         env["TMUX_TMPDIR"] = str(self.tmux_tmpdir)
         env["AGENT_MUX_TMUX_SOCKET"] = self.socket
@@ -138,6 +139,59 @@ class AgentMuxTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(fail_res.returncode, 17)
+
+    def test_attach_executes_tmux_with_socket_routing(self) -> None:
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        fake_tmux = fake_bin / "tmux"
+        fake_tmux.write_text(
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$@" > "$ATTACH_ARGS"\n'
+            'if [ "${1:-}" = "-L" ]; then shift 4; fi\n'
+            'case "$1" in\n'
+            '  has-session) exit 1 ;;\n'
+            '  new-session) printf "%%0\\n" ;;\n'
+            '  attach-session) printf "%s\\n" "$$"; exit 17 ;;\n'
+            'esac\n',
+            encoding="utf-8",
+        )
+        fake_tmux.chmod(0o755)
+        cases = [
+            ({}, []),
+            ({"AGENT_MUX_TMUX_SOCKET": "test-socket"}, ["-L", "test-socket", "-f", "/dev/null"]),
+            (
+                {"AGENT_MUX_TMUX_SOCKET": "test-socket", "AGENT_MUX_TMUX_CONF": "/tmp/custom conf"},
+                ["-L", "test-socket", "-f", "/tmp/custom conf"],
+            ),
+        ]
+        for routing, prefix in cases:
+            with self.subTest(routing=routing):
+                env = self._base_env()
+                for key in ("AGENT_MUX_TMUX_SOCKET", "AGENT_MUX_TMUX_CONF"):
+                    env.pop(key, None)
+                args_file = self.root / "attach-args"
+                env.update({
+                    "PATH": str(fake_bin) + os.pathsep + env["PATH"],
+                    "AGENT_MUX_TTY_POLICY": "allow_headless_test",
+                    "AGENT_MUX_ATTACH_POLICY": "attach",
+                    "ATTACH_ARGS": str(args_file),
+                    **routing,
+                })
+                with subprocess.Popen(
+                    [str(self.agent_mux), "exec", "--name", "codex", "--mode", "mux", "--", str(self.live_agent)],
+                    cwd=str(self.project_dir),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                ) as proc:
+                    stdout, stderr = proc.communicate(timeout=10)
+                    self.assertEqual(proc.returncode, 17, stderr)
+                    self.assertEqual(stdout.strip(), str(proc.pid))
+                self.assertEqual(
+                    args_file.read_text(encoding="utf-8").splitlines(),
+                    [*prefix, "attach-session", "-t", "ws-demo-repo-codex"],
+                )
 
     @unittest.skipUnless(shutil.which("tmux"), "tmux binary required for layout tests")
     def test_mux_breakout_toggles_and_preserves_live_agent_pid(self) -> None:
@@ -237,6 +291,67 @@ class AgentMuxTests(unittest.TestCase):
         ).splitlines()
         self.assertEqual(len(s2_panes), 3)
         self.assertIn(f"{s2_pid}||agy", s2_panes)
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux binary required for layout tests")
+    def test_shell_drawer_closes_on_sigint_exit_130_and_reaps_dead_drawers(self) -> None:
+        exit_130_shell = self.root / "exit-130-zsh"
+        exit_130_shell.write_text("#!/bin/sh\nsleep 0.2\nexit 130\n", encoding="utf-8")
+        exit_130_shell.chmod(0o755)
+        mux130_dir = self.root / "mux130_dir"
+        mux130_dir.mkdir()
+        mux_130 = build_rendered_agent_mux(mux130_dir, self.nvim_stub, exit_130_shell)
+
+        tty_env = {
+            **self._base_env(),
+            "AGENT_MUX_TTY_POLICY": "allow_headless_test",
+            "AGENT_MUX_ATTACH_POLICY": "detached",
+        }
+        # Pre-seed an existing tmux window with remain-on-exit=failed to simulate un-reloaded server state.
+        anchor_pane = self._tmux(
+            "new-session", "-d", "-s", "legacy-win", "-c", str(self.project_dir), "-P", "-F", "#{pane_id}", str(self.nvim_stub)
+        )
+        self._tmux("set-window-option", "-t", "legacy-win:0", "remain-on-exit", "failed")
+
+        # 1. Spawning toggle-shell sets remain-on-exit=off on the shell pane so exit 130 closes it cleanly.
+        subprocess.run(
+            [str(mux_130), "toggle-shell", "legacy-win:0", anchor_pane],
+            env=tty_env,
+            check=True,
+        )
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            panes = self._tmux("list-panes", "-t", "legacy-win:0", "-F", "#{pane_id}|#{@agent-drawer}|#{pane_dead}").splitlines()
+            if len(panes) == 1:
+                break
+            time.sleep(0.05)
+        panes = self._tmux("list-panes", "-t", "legacy-win:0", "-F", "#{pane_id}|#{@agent-drawer}|#{pane_dead}").splitlines()
+        self.assertEqual(panes, [f"{anchor_pane}||0"])
+
+        # 2. If a drawer pane was forcibly left dead (remain-on-exit=on), toggle-shell reaps it and spawns a live shell.
+        dead_pane = self._tmux(
+            "split-window", "-v", "-t", "legacy-win:0", "-P", "-F", "#{pane_id}", "sh -c 'sleep 0.1; exit 130'"
+        )
+        self._tmux("set-option", "-p", "-t", dead_pane, "remain-on-exit", "on")
+        self._tmux("set-option", "-p", "-t", dead_pane, "@agent-drawer", "shell")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            state = self._tmux("display-message", "-p", "-t", dead_pane, "#{pane_dead}")
+            if state == "1":
+                break
+            time.sleep(0.05)
+        self.assertEqual(self._tmux("display-message", "-p", "-t", dead_pane, "#{pane_dead}"), "1")
+
+        subprocess.run(
+            [str(self.agent_mux), "toggle-shell", "legacy-win:0", anchor_pane],
+            env=tty_env,
+            check=True,
+        )
+        live_panes = self._tmux(
+            "list-panes", "-t", "legacy-win:0", "-F", "#{pane_id}|#{@agent-drawer}|#{pane_dead}"
+        ).splitlines()
+        self.assertEqual(len(live_panes), 2)
+        self.assertTrue(all(not line.startswith(f"{dead_pane}|") for line in live_panes))
+        self.assertTrue(any(line.endswith("|shell|0") for line in live_panes))
 
 
 if __name__ == "__main__":

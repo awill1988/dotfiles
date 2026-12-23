@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  specialArgs,
   ...
 }:
 with lib;
@@ -245,14 +246,8 @@ let
   resolvedBaseline = finalizeProfile baseline;
   profilesList = attrValues cfg.profiles;
 
-  primaries = filter (p: p.isPrimary) profilesList;
-  primaryProfile =
-    if primaries != [ ] then
-      head primaries
-    else if profilesList != [ ] then
-      head profilesList
-    else
-      null;
+  primaryProfile = cfg.profiles.${cfg.defaultProfile};
+  workOnly = (specialArgs.profileInstallation or "full") == "work";
 
   # Recursive resolution helper merging seedDefaults -> baseline -> parent -> profile -> hostOverride
   resolveProfileRaw =
@@ -628,7 +623,10 @@ let
       name = "opencode-${p.name}";
       runtimeInputs = with pkgs; [ coreutils ];
       text = ''
-        export DEVELOPER_PROFILE="${p.name}"
+        if [[ "$(${profile-router}/bin/profile-router --show-profile)" != "${p.name}" ]]; then
+          echo "directory does not select ${p.name}" >&2
+          exit 1
+        fi
         export OPENCODE_CONFIG_DIR="${target_dir}"
         export OPENCODE_CACHE_DIR="${target_dir}/cache"
         export OPENCODE_STATE_DIR="${target_dir}/state"
@@ -771,6 +769,44 @@ let
     tmp_path.replace(target_path)
   '';
 
+  exportEnvironment =
+    env:
+    concatStringsSep "\n" (
+      mapAttrsToList (
+        k: value: ''export ${k}="${builtins.replaceStrings [ "~" ] [ "$HOME" ] value}"''
+      ) env
+    );
+
+  managedKeys = unique (
+    [
+      "DEVELOPER_PROFILE"
+      "CODE_AGENT"
+      "CLAUDE_CONFIG_DIR"
+      "ENABLE_CLAUDEAI_MCP_SERVERS"
+      "CODEX_CONFIG_DIR"
+      "CODEX_HOME"
+      "AGY_CONFIG_DIR"
+      "OPENCODE_CONFIG_DIR"
+      "OPENCODE_CACHE_DIR"
+      "OPENCODE_STATE_DIR"
+      "AWS_PROFILE"
+      "AWS_CONFIG_FILE"
+      "AWS_REGION"
+      "AWS_ROLE_ARN"
+      "DRIVE_ACCOUNT"
+      "GIT_AUTHOR_EMAIL"
+      "GIT_COMMITTER_EMAIL"
+    ]
+    ++ concatMap (p: attrNames p.env ++ attrNames p.sessionEnv) resolvedProfiles
+    ++ concatMap (p: attrNames p.env ++ attrNames p.sessionEnv) (attrValues cfg.folderOverrides)
+  );
+  managed = escapeShellArgs managedKeys;
+  shellHook = pkgs.writeText "activate-profile.sh" (
+    replaceStrings [ "@managed@" "@router@" ] [ managed "${profile-router}/bin/profile-router" ] (
+      builtins.readFile ./activate.sh
+    )
+  );
+
   # Helper script to dynamically route tools based on CWD
   profile-router = pkgs.writeShellApplication {
     name = "profile-router";
@@ -782,7 +818,19 @@ let
       cwd="$(pwd -P)"
       active_profile=""
       matched_override=""
-      folder_drive_account=""
+      matched_path=""
+      if [[ "''${1:-}" == --list-profiles ]]; then
+        printf '%s\n' ${escapeShellArgs (attrNames cfg.profiles)}
+        exit 0
+      fi
+      unset ${managed}
+      ${concatMapStringsSep "\n" (prefix: ''
+        unavailable="${builtins.replaceStrings [ "~" ] [ "$HOME" ] (normalizePrefix prefix)}"
+        if [[ "$cwd" == "$unavailable" || "$cwd" == "$unavailable"/* ]]; then
+          echo "profile unavailable on ${cfg.hostName} for $cwd" >&2
+          exit 1
+        fi
+      '') cfg.unavailableRoots}
 
       # 1. Match folderOverrides (longest prefix wins)
       ${concatMapStringsSep "\n" (
@@ -797,26 +845,16 @@ let
             expanded_override="${builtins.replaceStrings [ "~" ] [ "$HOME" ] normPath}"
             if [[ "$cwd" == "$expanded_override" || "$cwd" == "$expanded_override"/* ]]; then
               matched_override="${overrideId}"
+              matched_path="$expanded_override"
               ${optionalString (fo.inherits != null) ''
                 active_profile=${lib.escapeShellArg fo.inherits}
-              ''}
-              ${optionalString (fo.drive.account != null) ''
-                folder_drive_account=${lib.escapeShellArg fo.drive.account}
               ''}
             fi
           fi
         ''
       ) sortedFolderOverridePaths}
 
-      # A gateway client may inherit an explicit account from its launcher.
-      inherited_drive_account="''${DRIVE_ACCOUNT:-}"
-      client_drive_account="''${folder_drive_account:-$inherited_drive_account}"
-      if [[ "''${1:-}" == --show-client-drive-account && -n "$client_drive_account" ]]; then
-        echo "$client_drive_account"
-        exit 0
-      fi
-
-      # 2. Match pathPrefixes (longest prefix wins over environment defaults)
+      # 2. Match pathPrefixes on component boundaries, most specific first.
       if [ -z "$active_profile" ]; then
         ${concatMapStringsSep "\n" (
           entry:
@@ -828,31 +866,27 @@ let
               expanded_prefix="${builtins.replaceStrings [ "~" ] [ "$HOME" ] normPrefix}"
               if [[ "$cwd" == "$expanded_prefix" || "$cwd" == "$expanded_prefix"/* ]]; then
                 active_profile="${entry.profileName}"
+                if [[ -z "$matched_path" ]]; then matched_path="$expanded_prefix"; fi
               fi
             fi
           ''
         ) sortedProfilePathEntries}
       fi
 
-      # 3. Fall back to environment variable or primary profile default
-      if [ -z "$active_profile" ]; then
-        active_profile="''${DEVELOPER_PROFILE:-${
-          if primaryProfile != null then primaryProfile.name else "personal"
-        }}"
+      if [[ -z "$active_profile" ]]; then
+        active_profile=${escapeShellArg cfg.defaultProfile}
       fi
-
+      readonly active_profile
       export DEVELOPER_PROFILE="$active_profile"
-
-      ${concatMapStringsSep "\n" (
-        p:
-        concatMapStringsSep "\n" (k: ''
-          ${k}="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.sessionEnv.${k}}"
-          export ${k}
-        '') (attrNames p.sessionEnv)
-      ) resolvedProfiles}
-
+      case "''${1:-}" in
+        --show-profile) echo "$active_profile"; exit 0 ;;
+        --explain)
+          printf 'host=%s\ncwd=%s\nrule=%s\nprofile=%s\n' ${escapeShellArg cfg.hostName} "$cwd" "''${matched_path:-host default}" "$active_profile"
+          exit 0 ;;
+      esac
       ${concatMapStringsSep "\n" (p: ''
         if [ "$active_profile" = "${p.name}" ]; then
+          ${exportEnvironment p.sessionEnv}
           CODE_AGENT="${p.agents.code}"
           export CODE_AGENT
 
@@ -965,10 +999,7 @@ let
             DRIVE_ACCOUNT="${resolveDriveAccount p}"
             export DRIVE_ACCOUNT
           ''}
-          ${concatMapStringsSep "\n" (k: ''
-            ${k}="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.env.${k}}"
-            export ${k}
-          '') (attrNames p.env)}
+          ${exportEnvironment p.env}
         fi
       '') resolvedProfiles}
 
@@ -988,7 +1019,7 @@ let
       if [ -f "$profile_local_env" ]; then
         set -a
         # shellcheck disable=SC1090
-        . "$profile_local_env"
+        . "$profile_local_env" >&2
         set +a
       fi
 
@@ -1060,19 +1091,29 @@ let
               DRIVE_ACCOUNT=${lib.escapeShellArg fo.drive.account}
               export DRIVE_ACCOUNT
             ''}
-            ${concatMapStringsSep "\n" (k: ''
-              ${k}="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.env.${k}}"
-              export ${k}
-            '') (attrNames fo.env)}
+            ${exportEnvironment (fo.sessionEnv // fo.env)}
           fi
         ''
       ) sortedFolderOverridePaths}
 
+      export DEVELOPER_PROFILE="$active_profile"
+      ${optionalString workOnly ''
+        unset CODEX_CONFIG_DIR CODEX_HOME AGY_CONFIG_DIR OPENCODE_CONFIG_DIR OPENCODE_STATE_DIR OPENCODE_CACHE_DIR
+      ''}
       case "''${1:-}" in
-        --show-profile)
-          echo "$active_profile"
-          exit 0
-          ;;
+        --shell-env)
+          for key in ${managed}; do
+            if [[ -v "$key" ]]; then printf '%s\0%s\0' "$key" "''${!key}"; fi
+          done
+          printf 'done\0'
+          exit 0 ;;
+        --doctor)
+          printf 'host=%s profile=%s default=%s\n' ${escapeShellArg cfg.hostName} "$active_profile" ${escapeShellArg cfg.defaultProfile}
+          if [[ -n "''${AWS_CONFIG_FILE:-}" && ! -r "$AWS_CONFIG_FILE" ]]; then
+            echo "aws configuration is not readable" >&2
+            exit 1
+          fi
+          exit 0 ;;
         --show-drive-account|--show-client-drive-account)
           if [ -n "''${DRIVE_ACCOUNT:-}" ]; then
             echo "$DRIVE_ACCOUNT"
@@ -1112,32 +1153,36 @@ let
     '';
   };
 
-in
-{
-  imports = [ ../../developer/profiles.nix ];
+  configureClaude = p: ''
+    local_perms_file="$profile_dir/permissions.local.json"
+    ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
+      "$claude_dest_dir/settings.json" "${mkClaudeSettings p}" "$local_perms_file"
 
-  config = mkIf (cfg.profiles != { }) {
-    assertions = concatMap (
-      p:
-      mapAttrsToList (
-        serverName: server: validateClaudeMcpServer p.name serverName server
-      ) p.agents.claude.mcpServers
-    ) resolvedProfiles;
+    if [ ! -f "$claude_dest_dir/.claude.json" ]; then
+      install -m 600 "${mkClaudeUserConfig p}" "$claude_dest_dir/.claude.json"
+    else
+      ${pkgs.jq}/bin/jq -s '
+        .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
+      ' "$claude_dest_dir/.claude.json" "${mkClaudeUserConfig p}" > "$claude_dest_dir/.claude.json.tmp"
+      chmod 600 "$claude_dest_dir/.claude.json.tmp"
+      mv "$claude_dest_dir/.claude.json.tmp" "$claude_dest_dir/.claude.json"
+    fi
 
+  '';
+
+  workInstallation = {
+    home.activation.configureWorkClaude = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      profile_dir="${config.xdg.configHome}/profiles/work"
+      claude_dest_dir="$HOME/.config/claude-secondary"
+      mkdir -p "$profile_dir" "$claude_dest_dir"
+      ${configureClaude config.developer.resolvedProfiles.work}
+    '';
+  };
+
+  fullInstallation = {
     programs.claude.enable = true;
     programs.agy.enable = true;
     programs.opencode.enable = true;
-    developer.profileRouter = profile-router;
-    developer.resolvedBaseline = resolvedBaseline;
-    developer.resolvedProfiles = listToAttrs (map (p: nameValuePair p.name p) resolvedProfiles);
-    developer.claudeUserConfigs = listToAttrs (
-      map (p: nameValuePair p.name (mkClaudeUserConfig p)) resolvedProfiles
-    );
-    home.packages = [ profile-router ] ++ (map mkOpencodeProfileWrapper resolvedProfiles);
-    # unlike `env`, which profile-router exports only on a cwd match, these reach every
-    # shell; conflicting values across profiles fail evaluation rather than one winning
-    home.sessionVariables = mkMerge (map (p: p.sessionEnv) resolvedProfiles);
-
     home.file = listToAttrs (
       concatMap (p: [
         {
@@ -1249,10 +1294,7 @@ in
 
         install -m 600 "${./../agents/core/codex/config.toml}" "$codex_dest_dir/config.toml"
 
-        local_perms_file="$profile_dir/permissions.local.json"
-        ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
-          "$claude_dest_dir/settings.json" "${mkClaudeSettings p}" "$local_perms_file"
-
+        ${configureClaude p}
         ${optionalString (p.name == primaryProfile.name) ''
           for base_claude_dir in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}/.claude"; do
             mkdir -p "$base_claude_dir"
@@ -1318,16 +1360,6 @@ in
           install -m 600 "${mkCodexRules p}" "${config.xdg.configHome}/codex/rules/default.rules"
         ''}
 
-        if [ ! -f "$claude_dest_dir/.claude.json" ]; then
-          install -m 600 "${mkClaudeUserConfig p}" "$claude_dest_dir/.claude.json"
-        else
-          ${pkgs.jq}/bin/jq -s '
-            .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
-          ' "$claude_dest_dir/.claude.json" "${mkClaudeUserConfig p}" > "$claude_dest_dir/.claude.json.tmp"
-          chmod 600 "$claude_dest_dir/.claude.json.tmp"
-          mv "$claude_dest_dir/.claude.json.tmp" "$claude_dest_dir/.claude.json"
-        fi
-
         ${optionalString (p.name == primaryProfile.name) ''
           for primary_claude_base in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}"; do
             mkdir -p "$primary_claude_base"
@@ -1363,17 +1395,45 @@ in
       '') resolvedProfiles}
     '';
 
+  };
+
+  commonInstallation = {
+    assertions = concatMap (
+      p:
+      mapAttrsToList (
+        serverName: server: validateClaudeMcpServer p.name serverName server
+      ) p.agents.claude.mcpServers
+    ) resolvedProfiles;
+
+    developer.profileRouter = profile-router;
+    developer.resolvedBaseline = resolvedBaseline;
+    developer.resolvedProfiles = listToAttrs (map (p: nameValuePair p.name p) resolvedProfiles);
+    developer.claudeUserConfigs = listToAttrs (
+      map (p: nameValuePair p.name (mkClaudeUserConfig p)) resolvedProfiles
+    );
+    home.packages = [
+      profile-router
+    ]
+    ++ optionals (!workOnly) (map mkOpencodeProfileWrapper resolvedProfiles);
+    xdg.configFile."profile-router/activate.sh".source = shellHook;
+    programs.zsh.initContent = mkAfter "source ${shellHook}";
+    programs.bash.initExtra = mkAfter "source ${shellHook}";
     xdg.configFile."direnv/direnvrc".text = ''
       use_profile() {
-        local profile="$1"
-        export DEVELOPER_PROFILE="$profile"
-        export CLAUDE_CONFIG_DIR="$HOME/.config/profiles/$profile/claude"
-        export CODEX_CONFIG_DIR="$HOME/.config/profiles/$profile/codex"
-        export CODEX_HOME="$CODEX_CONFIG_DIR"
-        export AGY_CONFIG_DIR="$HOME/.config/profiles/$profile/antigravity"
-        export OPENCODE_CONFIG_DIR="$HOME/.config/profiles/$profile/opencode"
-        echo "activated developer profile: $profile"
+        local resolved
+        resolved="$(${profile-router}/bin/profile-router --show-profile)" || return 1
+        if [[ "$1" != "$resolved" ]]; then
+          echo "directory selects $resolved, refusing $1" >&2
+          return 1
+        fi
       }
     '';
   };
+in
+{
+  imports = [ ../../developer/profiles.nix ];
+  config = mkIf (cfg.profiles != { }) (mkMerge [
+    commonInstallation
+    (if workOnly then workInstallation else fullInstallation)
+  ]);
 }

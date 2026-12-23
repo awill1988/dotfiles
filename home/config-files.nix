@@ -20,4 +20,10 @@ in
 
   # vim configuration (classic vim, xdg-compliant)
   home.file.".vimrc".source = ./config/vimrc;
+
+  # reusable dotfiles inventory script
+  home.file.".local/bin/dotfiles-list" = {
+    source = ./scripts/dotfiles-list.py;
+    executable = true;
+  };
 }

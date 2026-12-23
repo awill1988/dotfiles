@@ -970,51 +970,51 @@ in
                               function mcpgw-bridges() {
                                 local config_file="${config_dir}/mcp-servers.toml"
                                 python3 - "$config_file" <<'PYBRIDGE'
-            import sys
+      import sys
 
-            try:
-                import tomllib
-            except ModuleNotFoundError:
-                print("error: python3 lacks tomllib", file=sys.stderr)
-                sys.exit(1)
+      try:
+          import tomllib
+      except ModuleNotFoundError:
+          print("error: python3 lacks tomllib", file=sys.stderr)
+          sys.exit(1)
 
-            import subprocess
+      import subprocess
 
-            config_path = sys.argv[1]
-            with open(config_path, "rb") as f:
-                data = tomllib.load(f)
+      config_path = sys.argv[1]
+      with open(config_path, "rb") as f:
+          data = tomllib.load(f)
 
-            bridges = []
-            for server in data.get("servers", []):
-                if not isinstance(server, dict):
-                    continue
-                transport = (server.get("transport") or "").lower()
-                if transport != "stdio":
-                    continue
-                bridge = server.get("bridge") or {}
-                port = bridge.get("port")
-                if not port:
-                    continue
-                name = server.get("name", "unknown")
-                bridges.append((name, port))
+      bridges = []
+      for server in data.get("servers", []):
+          if not isinstance(server, dict):
+              continue
+          transport = (server.get("transport") or "").lower()
+          if transport != "stdio":
+              continue
+          bridge = server.get("bridge") or {}
+          port = bridge.get("port")
+          if not port:
+              continue
+          name = server.get("name", "unknown")
+          bridges.append((name, port))
 
-            if not bridges:
-                print("no stdio bridges configured")
-                sys.exit(0)
+      if not bridges:
+          print("no stdio bridges configured")
+          sys.exit(0)
 
-            print(f"{'name':<20} {'port':<8} {'status'}")
-            print("-" * 40)
-            for name, port in bridges:
-                try:
-                    result = subprocess.run(
-                        ["curl", "-sf", "--max-time", "2", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{}", f"http://127.0.0.1:{port}/mcp"],
-                        capture_output=True, timeout=5
-                    )
-                    status = "healthy" if result.returncode == 0 else "unreachable"
-                except Exception:
-                    status = "unreachable"
-                print(f"{name:<20} {port:<8} {status}")
-            PYBRIDGE
+      print(f"{'name':<20} {'port':<8} {'status'}")
+      print("-" * 40)
+      for name, port in bridges:
+          try:
+              result = subprocess.run(
+                  ["curl", "-sf", "--max-time", "2", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{}", f"http://127.0.0.1:{port}/mcp"],
+                  capture_output=True, timeout=5
+              )
+              status = "healthy" if result.returncode == 0 else "unreachable"
+          except Exception:
+              status = "unreachable"
+          print(f"{name:<20} {port:<8} {status}")
+      PYBRIDGE
                               }
 
                               # enable an mcp server dynamically in contextforge gateway
@@ -1026,35 +1026,35 @@ in
                                 fi
                                 local url="http://${cfg.host}:${toString cfg.port}"
                                 python3 - "$url" "$name" "${config_dir}/mcp-servers.toml" <<'PYENABLE'
-            import sys, json, urllib.request, tomllib
-            from pathlib import Path
+      import sys, json, urllib.request, tomllib
+      from pathlib import Path
 
-            url, target_name, config_path = sys.argv[1], sys.argv[2], sys.argv[3]
-            auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
-            with open(config_path, "rb") as f:
-                data = tomllib.load(f)
+      url, target_name, config_path = sys.argv[1], sys.argv[2], sys.argv[3]
+      auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
+      with open(config_path, "rb") as f:
+          data = tomllib.load(f)
 
-            server = next((s for s in data.get("servers", []) if isinstance(s, dict) and s.get("name") == target_name), None)
-            if not server:
-                print(f"error: server '{target_name}' not found in mcp-servers.toml", file=sys.stderr)
-                sys.exit(1)
+      server = next((s for s in data.get("servers", []) if isinstance(s, dict) and s.get("name") == target_name), None)
+      if not server:
+          print(f"error: server '{target_name}' not found in mcp-servers.toml", file=sys.stderr)
+          sys.exit(1)
 
-            port = (server.get("bridge") or {}).get("port")
-            server_url = f"http://127.0.0.1:{port}/mcp" if port else server.get("url")
-            transport = "STREAMABLEHTTP" if port else (server.get("transport") or "HTTP").upper()
+      port = (server.get("bridge") or {}).get("port")
+      server_url = f"http://127.0.0.1:{port}/mcp" if port else server.get("url")
+      transport = "STREAMABLEHTTP" if port else (server.get("transport") or "HTTP").upper()
 
-            payload = {"name": target_name, "url": server_url, "transport": transport}
-            req = urllib.request.Request(f"{url}/v1/gateways", data=json.dumps(payload).encode(), headers={**auth, "Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req) as resp:
-                    print(f"==> enabled server '{target_name}' in contextforge gateway (status {resp.status})")
-            except urllib.error.HTTPError as e:
-                if e.code == 409:
-                    print(f"==> server '{target_name}' is already enabled")
-                else:
-                    print(f"error: failed to enable server '{target_name}': {e}", file=sys.stderr)
-                    sys.exit(1)
-            PYENABLE
+      payload = {"name": target_name, "url": server_url, "transport": transport}
+      req = urllib.request.Request(f"{url}/v1/gateways", data=json.dumps(payload).encode(), headers={**auth, "Content-Type": "application/json"})
+      try:
+          with urllib.request.urlopen(req) as resp:
+              print(f"==> enabled server '{target_name}' in contextforge gateway (status {resp.status})")
+      except urllib.error.HTTPError as e:
+          if e.code == 409:
+              print(f"==> server '{target_name}' is already enabled")
+          else:
+              print(f"error: failed to enable server '{target_name}': {e}", file=sys.stderr)
+              sys.exit(1)
+      PYENABLE
                               }
 
                               # disable an mcp server dynamically in contextforge gateway
@@ -1066,27 +1066,27 @@ in
                                 fi
                                 local url="http://${cfg.host}:${toString cfg.port}"
                                 python3 - "$url" "$name" <<'PYDISABLE'
-            import sys, json, urllib.request
-            from pathlib import Path
+      import sys, json, urllib.request
+      from pathlib import Path
 
-            url, target_name = sys.argv[1], sys.argv[2]
-            auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
-            try:
-                with urllib.request.urlopen(urllib.request.Request(f"{url}/v1/gateways?limit=0", headers=auth)) as resp:
-                    payload = json.loads(resp.read().decode())
-                gateways = payload.get("gateways", []) if isinstance(payload, dict) else payload
-                target = next((g for g in gateways if g.get("name") == target_name), None)
-                if not target:
-                    print(f"==> server '{target_name}' is not currently active in gateway")
-                    sys.exit(0)
-                gw_id = target["id"]
-                req = urllib.request.Request(f"{url}/v1/gateways/{gw_id}", method="DELETE", headers=auth)
-                with urllib.request.urlopen(req) as resp:
-                    print(f"==> disabled/removed server '{target_name}' from contextforge gateway")
-            except Exception as e:
-                print(f"error: failed to disable server '{target_name}': {e}", file=sys.stderr)
-                sys.exit(1)
-            PYDISABLE
+      url, target_name = sys.argv[1], sys.argv[2]
+      auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
+      try:
+          with urllib.request.urlopen(urllib.request.Request(f"{url}/v1/gateways?limit=0", headers=auth)) as resp:
+              payload = json.loads(resp.read().decode())
+          gateways = payload.get("gateways", []) if isinstance(payload, dict) else payload
+          target = next((g for g in gateways if g.get("name") == target_name), None)
+          if not target:
+              print(f"==> server '{target_name}' is not currently active in gateway")
+              sys.exit(0)
+          gw_id = target["id"]
+          req = urllib.request.Request(f"{url}/v1/gateways/{gw_id}", method="DELETE", headers=auth)
+          with urllib.request.urlopen(req) as resp:
+              print(f"==> disabled/removed server '{target_name}' from contextforge gateway")
+      except Exception as e:
+          print(f"error: failed to disable server '{target_name}': {e}", file=sys.stderr)
+          sys.exit(1)
+      PYDISABLE
                               }
 
                               # contextforge diagnostics (redacted settings, versions, health, recent rejections)

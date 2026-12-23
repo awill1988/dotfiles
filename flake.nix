@@ -28,7 +28,7 @@
     };
 
     mac-ci = {
-      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=agent-loop/fleet&rev=c88418bd11852cd2084058db3b1f212285459487";
+      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=main&rev=2f3a1bbacb0d8c87e2342f166b4c6de4b3c23b3b";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
     whip-it = {
@@ -41,8 +41,8 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    stylix = {
-      url = "github:danth/stylix/release-25.11";
+    theme = {
+      url = "github:awill1988/theme/3e26966acaff24186577c712c832864bfed50acd";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -104,6 +104,34 @@
 
       primaryUserInfo = import ./userinfo.nix { inherit (inputs.nixpkgs) lib; };
 
+      developerFor =
+        hostName:
+        let
+          host = primaryUserInfo.hosts.${hostName};
+          selected = name: builtins.elem name host.availableProfiles;
+          profiles = inputs.nixpkgs.lib.filterAttrs (name: _: selected name) primaryUserInfo.profiles;
+          excluded = inputs.nixpkgs.lib.filterAttrs (name: _: !(selected name)) primaryUserInfo.profiles;
+          overrides = primaryUserInfo.folderOverrides;
+          active = _: value: (value.inherits or null) == null || selected value.inherits;
+        in
+        assert selected host.primaryProfile;
+        assert builtins.all (name: builtins.hasAttr name profiles) host.availableProfiles;
+        {
+          inherit hostName profiles;
+          hosts.${hostName} = host;
+          baseline =
+            if hostName == "macbook-work" then
+              {
+                identity.fullName = primaryUserInfo.baseline.identity.fullName;
+              }
+            else
+              primaryUserInfo.baseline;
+          folderOverrides = inputs.nixpkgs.lib.filterAttrs active overrides;
+          unavailableRoots =
+            inputs.nixpkgs.lib.concatMap (p: p.pathPrefixes) (builtins.attrValues excluded)
+            ++ builtins.attrNames (inputs.nixpkgs.lib.filterAttrs (key: v: !(active key v)) overrides);
+        };
+
       nixDarwinCommonModules = attrValues self.darwinModules ++ [
         mac-app-util.darwinModules.default
 
@@ -121,11 +149,8 @@
           {
             nixpkgs = nixpkgsConfig;
             users.users.${primaryUser.username}.home = "/Users/${primaryUser.username}";
-            # useGlobalPkgs intentionally NOT set: stylix wires nixpkgs.config
-            # inside the home-manager scope, which collides with useGlobalPkgs
-            # and emits a deprecation warning. instead, give home-manager its
-            # own nixpkgs eval seeded with the same config + overlays as the
-            # darwin one so cf2tf, pkgs-unstable, etc. remain visible to HM.
+            # Home Manager evaluates its own nixpkgs instance seeded with the
+            # same config + overlays as Darwin so custom overlays remain visible.
             home-manager.backupFileExtension = "backup";
             home-manager.users.${primaryUser.username} = {
               nixpkgs = nixpkgsConfig;
@@ -216,27 +241,19 @@
             inputs.mac-ci.darwinModules.default
             ./system/darwin/host-mac.nix
             {
+              programs.mac-ci = {
+                role = "hybrid";
+                operator = primaryUserInfo.hosts.macbook-personal.username;
+              };
               users.primaryUser = {
                 username = primaryUserInfo.hosts.macbook-personal.username;
                 fullName = primaryUserInfo.baseline.identity.fullName;
               };
-              developer = {
-                hostName = "macbook-personal";
-                baseline = primaryUserInfo.baseline;
-                hosts = primaryUserInfo.hosts;
-                profiles = primaryUserInfo.profiles;
-                folderOverrides = primaryUserInfo.folderOverrides;
-              };
+              developer = developerFor "macbook-personal";
               home-manager.sharedModules = [
                 {
                   modules.dev.node.enable = true;
-                  developer = {
-                    hostName = "macbook-personal";
-                    baseline = primaryUserInfo.baseline;
-                    hosts = primaryUserInfo.hosts;
-                    profiles = primaryUserInfo.profiles;
-                    folderOverrides = primaryUserInfo.folderOverrides;
-                  };
+                  developer = developerFor "macbook-personal";
                 }
               ];
             }
@@ -245,6 +262,15 @@
       };
 
       homeConfigurations = {
+        macbook-work = home-manager.lib.homeManagerConfiguration {
+          pkgs = import inputs.nixpkgs { system = "aarch64-darwin"; };
+          extraSpecialArgs.profileInstallation = "work";
+          modules = [
+            self.homeManagerModules.home-developer-profiles
+            ./home/work-mac.nix
+            { developer = developerFor "macbook-work"; }
+          ];
+        };
         wsl-debian-personal = home-manager.lib.homeManagerConfiguration {
           pkgs = import inputs.nixpkgs {
             system = "x86_64-linux";
@@ -267,13 +293,7 @@
                   username = primaryUserInfo.hosts.wsl-debian-personal.username;
                   fullName = primaryUserInfo.baseline.identity.fullName;
                 };
-                developer = {
-                  hostName = "wsl-debian-personal";
-                  baseline = primaryUserInfo.baseline;
-                  hosts = primaryUserInfo.hosts;
-                  profiles = primaryUserInfo.profiles;
-                  folderOverrides = primaryUserInfo.folderOverrides;
-                };
+                developer = developerFor "wsl-debian-personal";
                 imports = [ self.homeManagerModules.home-wsl ];
                 modules.dev.node.enable = true;
                 home.sessionVariables = {
@@ -350,6 +370,24 @@
           git-signing = import ./modules/home/vcs/git/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
           };
+          shell-commands = import ./modules/home/terminal/shell/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
+          theme = import ./home/theme-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            flake_inputs = inputs;
+            home_manager_modules = self.homeManagerModules;
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
           agent-prompts = import ./modules/home/agents/orchestration/agent-prompts/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
             prompts_src = inputs.prompts;
@@ -397,6 +435,26 @@
             '';
         }
         // optionalAttrs (system == "aarch64-darwin") {
+          work-profiles =
+            let
+              pkgs = import inputs.nixpkgs { inherit system; };
+              work = self.homeConfigurations.macbook-work.config;
+            in
+            assert builtins.attrNames work.developer.resolvedProfiles == [ "work" ];
+            assert work.developer.resolvedProfiles.work.identity.signingKey == null;
+            pkgs.runCommand "work-profile-contract" { } ''
+              export HOME="$TMPDIR/home" DEVELOPER_PROFILE=personal
+              router="${work.home.path}/bin/profile-router"
+              mkdir -p "$HOME/projects/yourmood.ai" "$HOME/projects/personal"
+              cd "$HOME"
+              test "$("$router" --list-profiles)" = work
+              test "$("$router" --show-profile)" = work
+              test "$("$router" printenv CLAUDE_CONFIG_DIR)" = "$HOME/.config/claude-secondary"
+              for dir in projects/*; do
+                if (cd "$dir" && "$router" --show-profile); then exit 1; fi
+              done
+              touch "$out"
+            '';
           darwin-policy = import ./system/darwin/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
             darwin_config = self.darwinConfigurations.macbook-personal.config;
@@ -409,7 +467,7 @@
         home-config-files = import ./home/config-files.nix;
         home-fonts = import ./home/fonts.nix;
         home-theme = import ./home/theme.nix;
-        home-stylix = inputs.stylix.homeModules.stylix;
+        home-theme-upstream = inputs.theme.homeManagerModules.default;
         home-wsl = import ./home/wsl.nix;
 
         # AI Agents & MCP Ecosystem

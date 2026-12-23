@@ -7,15 +7,7 @@
 with lib;
 let
   cfg = config.modules.security.gpg;
-  resolvedProfilesList = attrValues config.developer.resolvedProfiles;
-  primaries = filter (p: p.isPrimary) resolvedProfilesList;
-  primaryProfile =
-    if primaries != [ ] then
-      head primaries
-    else if resolvedProfilesList != [ ] then
-      head resolvedProfilesList
-    else
-      null;
+  primaryProfile = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
   signingKey = if primaryProfile != null then primaryProfile.identity.signingKey else null;
 in
 {
