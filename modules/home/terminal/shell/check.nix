@@ -11,7 +11,15 @@ let
 in
 assert home_config.home.shellAliases.cmds == "__path_commands_interactive";
 assert home_config.home.shellAliases.commands == "__path_commands_interactive";
+assert home_config.home.shellAliases.ll == "ls -lh";
+assert home_config.home.shellAliases.l == "ls -lah";
+assert !(home_config.home.shellAliases ? aprs);
+assert !(home_config.home.shellAliases ? switch-yubikey);
+assert pkgs.lib.hasInfix "zstyle ':omz:*' aliases no"
+  home_config.programs.zsh.oh-my-zsh.extraConfig;
 assert pkgs.lib.hasInfix "__path_commands_dump_zsh" zshInit;
+assert !(pkgs.lib.hasInfix "function vid2gif" zshInit);
+assert !(pkgs.lib.hasInfix "function trim_history" zshInit);
 assert pkgs.lib.hasInfix "setw -g remain-on-exit off" tmuxExtra;
 assert !(pkgs.lib.hasInfix "remain-on-exit failed" tmuxExtra);
 pkgs.runCommand "shell-commands-contracts"
@@ -42,7 +50,11 @@ pkgs.runCommand "shell-commands-contracts"
     EOF
     chmod +x "$tmpdir/bin/sample-script"
 
-    TMP_OUT="$tmpdir" HOME="$tmpdir/home" PATH="$tmpdir/bin:${pathCommandsPkg}/bin:${pkgs.zsh}/bin:${pkgs.coreutils}/bin" \
+    cat > "$tmpdir/home/.zsh_history" <<'EOF'
+    : 1765000000:0;sample-script
+    EOF
+
+    TMP_OUT="$tmpdir" HOME="$tmpdir/home" HISTFILE="$tmpdir/home/.zsh_history" PATH="$tmpdir/bin:${pathCommandsPkg}/bin:${pkgs.zsh}/bin:${pkgs.coreutils}/bin" \
       zsh -f -c '
         set -euo pipefail
         source "${./shell-helpers.zsh}"
@@ -54,15 +66,21 @@ pkgs.runCommand "shell-commands-contracts"
 
         setopt aliases
         eval "cmds --json > \"$TMP_OUT/out.json\""
+        eval "cmds --all --json > \"$TMP_OUT/out_all.json\""
         eval "commands --stats --no-pager > \"$TMP_OUT/stats.txt\""
       '
 
-    python3 - "$tmpdir/out.json" "$tmpdir/stats.txt" <<'PY'
+    python3 - "$tmpdir/out.json" "$tmpdir/out_all.json" "$tmpdir/stats.txt" <<'PY'
     import json, pathlib, sys
 
     payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-    stats_txt = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+    all_payload = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+    stats_txt = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
     by_name_kind = {(c["name"], c["kind"]): c for c in payload["commands"]}
+
+    assert payload["total"] < payload["total_available"], f"expected top-35% filtering: {payload['total']} vs {payload['total_available']}"
+    assert payload["top_percent"] == 35.0
+    assert all_payload["total"] >= payload["total_available"]
 
     assert ("cmds", "alias") in by_name_kind
     assert ("commands", "alias") in by_name_kind
@@ -77,7 +95,9 @@ pkgs.runCommand "shell-commands-contracts"
     assert ("_hidden_widget", "function") not in by_name_kind
     assert ("sample-script", "shell-script") in by_name_kind
     assert by_name_kind[("sample-script", "shell-script")]["purpose"] == "Summarize synthetic build artifacts"
+    assert by_name_kind[("sample-script", "shell-script")]["hits"] == 1
     assert "Thematic Distribution" in stats_txt
+    assert "top 35%" in stats_txt
     PY
 
     # 3. Verify Starship git_status and cmd_duration spacing across clean, stashed, and dirty states

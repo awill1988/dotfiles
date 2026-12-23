@@ -237,5 +237,99 @@ class TestManpagesAndShellState(unittest.TestCase):
                 os.environ["PATH"] = old_path
 
 
+class TestUsageScoringAndTopTiering(unittest.TestCase):
+    def test_zsh_and_bash_history_usage_scoring_and_top_slicing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "home"
+            zsh_dir = home / ".config/zsh"
+            zsh_dir.mkdir(parents=True)
+            sys_bin = root / "usr/bin"
+            sys_sbin = root / "usr/sbin"
+            local_bin = home / ".local/bin"
+
+            # Populate Zsh extended + metafied history and Bash history
+            (zsh_dir / ".zsh_history").write_bytes(
+                b": 1765000000:0;sudo used-sys-tool --flag | used-local\n"
+                b": 1765000010:0;aws-vault exec prod -- tofu plan && git shamend\n"
+                b": 1765000020:0;used-sys-tool --again\n"
+            )
+            (home / ".bash_history").write_text(
+                "#1765001000\nused-sys-tool --third\n",
+                encoding="utf-8",
+            )
+
+            counts = cmds.collect_usage_counts(home_dir=home)
+            self.assertEqual(counts["used-sys-tool"], 3)
+            self.assertEqual(counts["used-local"], 1)
+            self.assertEqual(counts["tofu"], 1)
+            self.assertEqual(counts["git-shamend"], 1)
+
+            # Build synthetic PATH with 10 entries: 2 used, 1 documented local script, 7 unused system daemons
+            _make_executable(sys_bin / "used-sys-tool", b"\x7fELF\x02\x01\x01" + b"\x00" * 16)
+            _make_executable(local_bin / "used-local", b"#!/bin/sh\necho ok\n")
+            _make_executable(
+                local_bin / "doc-helper",
+                b"#!/bin/sh\n# Reconcile local cluster certificates\necho ok\n",
+            )
+            for idx in range(7):
+                _make_executable(sys_sbin / f"obscure-daemon-{idx}", b"\x7fELF\x02\x01\x01" + b"\x00" * 16)
+
+            shell_dump = b"alias\x00ll\x00alias\x00ls -lh\x00"
+            env_path = f"{local_bin}:{sys_bin}:{sys_sbin}"
+
+            entries = cmds.collect_catalog(
+                environ_path=env_path,
+                shell_state_bytes=shell_dump,
+                home_dir=home,
+                usage_counts=counts,
+            )
+            self.assertEqual(len(entries), 11)
+
+            top_35 = cmds.select_top_entries(entries, 35.0)
+            self.assertEqual(len(top_35), 4)
+            retained_names = {e.name for e in top_35}
+            self.assertEqual(retained_names, {"ll", "used-sys-tool", "used-local", "doc-helper"})
+
+            # CLI integration: default browsing slices to top 35%, explicit query searches 100%, --all returns 100%
+            state_file = root / "state.bin"
+            state_file.write_bytes(shell_dump)
+            old_path = os.environ.get("PATH", "")
+            old_hist = os.environ.get("HISTFILE")
+            try:
+                os.environ["PATH"] = env_path
+                os.environ["HISTFILE"] = str(zsh_dir / ".zsh_history")
+
+                default_buf = io.StringIO()
+                with redirect_stdout(default_buf):
+                    self.assertEqual(cmds.main(["--shell-state", str(state_file), "--json"]), 0)
+                default_json = json.loads(default_buf.getvalue())
+                self.assertEqual(default_json["total"], 4)
+                self.assertEqual(default_json["total_available"], 11)
+                self.assertEqual(default_json["top_percent"], 35.0)
+
+                query_buf = io.StringIO()
+                with redirect_stdout(query_buf):
+                    self.assertEqual(
+                        cmds.main(["--shell-state", str(state_file), "--json", "obscure-daemon-6"]),
+                        0,
+                    )
+                query_json = json.loads(query_buf.getvalue())
+                self.assertEqual(query_json["total"], 1)
+                self.assertEqual(query_json["commands"][0]["name"], "obscure-daemon-6")
+
+                all_buf = io.StringIO()
+                with redirect_stdout(all_buf):
+                    self.assertEqual(cmds.main(["--shell-state", str(state_file), "--all", "--json"]), 0)
+                all_json = json.loads(all_buf.getvalue())
+                self.assertEqual(all_json["total"], 11)
+            finally:
+                os.environ["PATH"] = old_path
+                if old_hist is None:
+                    os.environ.pop("HISTFILE", None)
+                else:
+                    os.environ["HISTFILE"] = old_hist
+
+
 if __name__ == "__main__":
     unittest.main()

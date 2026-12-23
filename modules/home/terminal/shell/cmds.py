@@ -16,10 +16,12 @@ import getpass
 import gzip
 import io
 import json
+import math
 import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -112,10 +114,10 @@ CURATED_PURPOSES: dict[str, str] = {
     "cmds": "List and categorize programs, scripts, aliases, and functions on PATH",
     "commands": "List and categorize programs, scripts, aliases, and functions on PATH",
     "path-commands": "Catalog PATH executables and active shell definitions by structure and theme",
+    "ll": "List directory contents in long human-readable format (ls -lh)",
+    "l": "List all directory entries including dotfiles in long format (ls -lah)",
     "arro-prs": "Query and summarize open pull requests across organizational repositories",
-    "aprs": "Alias for arro-prs pull request summary report",
     "git-aicommit": "Commit staged changes while recording commit SHA provenance",
-    "aicommit": "Run git-aicommit for commit provenance tracking",
     "git-shamend": "Amend HEAD commit preserving git-aicommit tracking metadata",
     "git-prune-local": "Delete stale local Git branches whose upstream remote branch is gone",
     "flake-audit": "Audit Nix flake and Homebrew packages against shell and agent usage history",
@@ -123,7 +125,6 @@ CURATED_PURPOSES: dict[str, str] = {
     "darwin-theme-listener": "Watch macOS dark/light appearance notifications and sync terminal theme",
     "agent-mux": "Launch interactive coding agents inside managed tmux and Neovim workspaces",
     "agent-loop": "Run autonomous continuous coding agent iterations in isolated worktrees",
-    "loop": "Alias for agent-loop continuous coding agent runner",
     "ws": "Open a directory in an agent-mux workspace layout",
     "savior": "Automated workspace backup and snapshot guardian daemon",
     "hold-up": "Agent execution gate and provider status hook manager",
@@ -146,18 +147,8 @@ CURATED_PURPOSES: dict[str, str] = {
     "opencode-personal": "Launch OpenCode CLI routed to the personal developer profile",
     "opencode-work": "Launch OpenCode CLI routed to the work developer profile",
     "opencode-yourmoodai": "Launch OpenCode CLI routed to the yourmoodai developer profile",
-    "trim_history": "Remove the last N entries from the active Zsh history file",
-    "vid2gif": "Convert screen-recording video files into palette-optimized GIFs via ffmpeg",
     "tf": "Run OpenTofu automatically wrapped with aws-vault when AWS_PROFILE is set",
-    "switch-yubikey": "Re-learn active YubiKey smartcard serial number in gpg-agent",
-    "wanip": "Query external public IP address via OpenDNS",
     "wanip4": "Query external public IPv4 address via OpenDNS",
-    "wanip6": "Query external public IPv6 address via OpenDNS",
-    "lightswitch": "Toggle macOS system-wide dark mode appearance",
-    "restartaudio": "Restart macOS coreaudiod daemon to recover audio output",
-    "mlx-serve-r1": "Serve DeepSeek-R1-Distill-Qwen-32B locally via MLX HTTP server",
-    "mlx-serve-qwen": "Serve Qwen2.5-Coder-32B-Instruct locally via MLX HTTP server",
-    "mlx-setup-env": "Pre-download local MLX DeepSeek-R1 and Qwen2.5-Coder model weights",
     "qgis": "Launch QGIS desktop geographic information system",
     # Modern AI & developer tools often lacking man1 pages
     "agy": "Google Antigravity agentic coding CLI",
@@ -210,16 +201,10 @@ EXACT_THEMES: dict[str, str] = {
     "hold-up": "AI Agents & Orchestration",
     "whip-it": "AI Agents & Orchestration",
     "agent-loop": "AI Agents & Orchestration",
-    "loop": "AI Agents & Orchestration",
-    "mlx-serve-r1": "AI Agents & Orchestration",
-    "mlx-serve-qwen": "AI Agents & Orchestration",
-    "mlx-setup-env": "AI Agents & Orchestration",
     # Version Control & Code Review
     "git": "Version Control & Code Review",
     "gh": "Version Control & Code Review",
     "arro-prs": "Version Control & Code Review",
-    "aprs": "Version Control & Code Review",
-    "aicommit": "Version Control & Code Review",
     "git-aicommit": "Version Control & Code Review",
     "git-shamend": "Version Control & Code Review",
     "git-prune-local": "Version Control & Code Review",
@@ -255,7 +240,6 @@ EXACT_THEMES: dict[str, str] = {
     "direnv": "Shell, Terminal & Multiplexing",
     "fzf": "Shell, Terminal & Multiplexing",
     "zoxide": "Shell, Terminal & Multiplexing",
-    "trim_history": "Shell, Terminal & Multiplexing",
     "clear": "Shell, Terminal & Multiplexing",
     "reset": "Shell, Terminal & Multiplexing",
     "tput": "Shell, Terminal & Multiplexing",
@@ -269,6 +253,8 @@ EXACT_THEMES: dict[str, str] = {
     "script": "Shell, Terminal & Multiplexing",
     # Files, Search & Text Processing
     "ls": "Files, Search & Text Processing",
+    "ll": "Files, Search & Text Processing",
+    "l": "Files, Search & Text Processing",
     "cp": "Files, Search & Text Processing",
     "mv": "Files, Search & Text Processing",
     "rm": "Files, Search & Text Processing",
@@ -532,9 +518,7 @@ EXACT_THEMES: dict[str, str] = {
     "scutil": "Networking, HTTP & Remote Access",
     "dscacheutil": "Networking, HTTP & Remote Access",
     "pfctl": "Networking, HTTP & Remote Access",
-    "wanip": "Networking, HTTP & Remote Access",
     "wanip4": "Networking, HTTP & Remote Access",
-    "wanip6": "Networking, HTTP & Remote Access",
     # Security, Crypto & Identity
     "gpg": "Security, Crypto & Identity",
     "gpg2": "Security, Crypto & Identity",
@@ -548,7 +532,6 @@ EXACT_THEMES: dict[str, str] = {
     "ssh-agent": "Security, Crypto & Identity",
     "ssh-keyscan": "Security, Crypto & Identity",
     "git-ssh-sign": "Security, Crypto & Identity",
-    "switch-yubikey": "Security, Crypto & Identity",
     "ykman": "Security, Crypto & Identity",
     "trufflehog": "Security, Crypto & Identity",
     "security": "Security, Crypto & Identity",
@@ -577,7 +560,6 @@ EXACT_THEMES: dict[str, str] = {
     "ffmpeg": "Media, Graphics & Mobile/GIS",
     "ffprobe": "Media, Graphics & Mobile/GIS",
     "ffplay": "Media, Graphics & Mobile/GIS",
-    "vid2gif": "Media, Graphics & Mobile/GIS",
     "magick": "Media, Graphics & Mobile/GIS",
     "convert": "Media, Graphics & Mobile/GIS",
     "mogrify": "Media, Graphics & Mobile/GIS",
@@ -642,8 +624,6 @@ EXACT_THEMES: dict[str, str] = {
     "dmesg": "Processes, Hardware & OS Administration",
     "lsusb": "Processes, Hardware & OS Administration",
     "lspci": "Processes, Hardware & OS Administration",
-    "lightswitch": "Processes, Hardware & OS Administration",
-    "restartaudio": "Processes, Hardware & OS Administration",
     "wslpath": "Processes, Hardware & OS Administration",
     "wslinfo": "Processes, Hardware & OS Administration",
     # Data, Databases & Messaging
@@ -769,6 +749,16 @@ SKIP_COMMENT_RE = re.compile(
 )
 
 
+DEFAULT_TOP_PERCENT: float = 35.0
+ZSH_EXT_HIST_RE = re.compile(r"^:\s*\d+:\d+;(.*)$")
+BASH_TS_HIST_RE = re.compile(r"^#\d{9,11}$")
+HIST_CMD_SPLIT_RE = re.compile(r"(?:&&|\|\||;|\||\n)")
+VALID_HIST_CMD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.@+-]*$")
+HIST_SKIP_KEYWORDS: frozenset[str] = frozenset(
+    {"if", "then", "elif", "else", "do", "while", "until", "!", "{"}
+)
+
+
 @dataclasses.dataclass
 class CommandEntry:
     id: str
@@ -784,6 +774,8 @@ class CommandEntry:
     target: str = ""
     shadows: str = ""
     is_shadowed: bool = False
+    hits: int = 0
+    score: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return dataclasses.asdict(self)
@@ -1354,6 +1346,225 @@ def fallback_purpose(
     return "System command-line executable"
 
 
+def _decode_zsh_metafied(raw: bytes) -> str:
+    """Decode Zsh metafied byte sequences (0x83 followed by byte ^ 0x20)."""
+    if b"\x83" not in raw:
+        return raw.decode("utf-8", errors="replace")
+    out = bytearray()
+    idx = 0
+    limit = len(raw)
+    while idx < limit:
+        b = raw[idx]
+        if b == 0x83 and idx + 1 < limit:
+            out.append(raw[idx + 1] ^ 0x20)
+            idx += 2
+        else:
+            out.append(b)
+            idx += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _record_history_command(command_line: str, counts: Counter[str]) -> None:
+    if not command_line:
+        return
+    for seg in HIST_CMD_SPLIT_RE.split(command_line):
+        seg = seg.strip()
+        if not seg or seg.startswith("#"):
+            continue
+        tokens = seg.split()
+        idx = 0
+        n = len(tokens)
+        while idx < n:
+            tok = tokens[idx]
+            if ENV_VAR_TOKEN_RE.match(tok):
+                idx += 1
+                continue
+            if tok in HIST_SKIP_KEYWORDS:
+                idx += 1
+                continue
+            if tok.startswith(("-", "$", "<", ">", "'", '"', "(", ")", "{", "}")):
+                break
+            base = os.path.basename(tok)
+            if not base or not VALID_HIST_CMD_RE.match(base):
+                break
+            counts[base] += 1
+            if base in TRANSPARENT_WRAPPERS:
+                idx += 1
+                if base == "aws-vault" and idx < n and tokens[idx] == "exec":
+                    while idx < n and tokens[idx] != "--":
+                        idx += 1
+                    if idx < n and tokens[idx] == "--":
+                        idx += 1
+                    continue
+                while idx < n and (tokens[idx].startswith("-") or ENV_VAR_TOKEN_RE.match(tokens[idx])):
+                    idx += 1
+                continue
+            if base == "git":
+                j = idx + 1
+                while j < n and tokens[j].startswith("-"):
+                    j += 2 if tokens[j] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+                if j < n:
+                    sub = os.path.basename(tokens[j])
+                    if sub and VALID_HIST_CMD_RE.match(sub):
+                        counts[f"git-{sub}"] += 1
+            break
+
+
+def collect_usage_counts(
+    home_dir: Path | None = None,
+    histfile_env: str | None = None,
+) -> Counter[str]:
+    """Scan local shell histories (zsh, bash, fish, atuin) read-only for command hit counts."""
+    counts: Counter[str] = Counter()
+    home = (home_dir or Path.home()).resolve()
+    candidates: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+
+    def _add(kind: str, path: Path) -> None:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved not in seen and path.is_file():
+            seen.add(resolved)
+            candidates.append((kind, path))
+
+    raw_histfile = histfile_env if histfile_env is not None else (os.environ.get("HISTFILE", "") if home_dir is None else "")
+    if raw_histfile:
+        _add("zsh", Path(raw_histfile))
+
+    if home_dir is None and os.environ.get("ZDOTDIR"):
+        zd = Path(os.environ["ZDOTDIR"])
+        _add("zsh", zd / ".zsh_history")
+        _add("zsh", zd / "history")
+
+    _add("zsh", home / ".config/zsh/.zsh_history")
+    _add("zsh", home / ".config/zsh/history")
+    _add("zsh", home / ".local/share/zsh/history")
+    _add("zsh", home / ".zsh_history")
+    _add("zsh", home / ".zhistory")
+    _add("bash", home / ".bash_history")
+    _add("bash", home / ".local/share/bash/history")
+    _add("fish", home / ".local/share/fish/fish_history")
+    _add("atuin", home / ".local/share/atuin/history.db")
+
+    for kind, path in candidates:
+        if kind == "zsh":
+            try:
+                text = _decode_zsh_metafied(path.read_bytes())
+            except OSError:
+                continue
+            buf: list[str] = []
+            for raw_line in text.splitlines():
+                m = ZSH_EXT_HIST_RE.match(raw_line)
+                if m and not buf:
+                    body = m.group(1)
+                else:
+                    body = raw_line
+                if body.endswith("\\"):
+                    buf.append(body[:-1])
+                else:
+                    buf.append(body)
+                    _record_history_command("\n".join(buf).strip(), counts)
+                    buf = []
+            if buf:
+                _record_history_command("\n".join(buf).strip(), counts)
+        elif kind == "bash":
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for raw_line in text.splitlines():
+                stripped = raw_line.strip()
+                if stripped and not BASH_TS_HIST_RE.match(stripped):
+                    _record_history_command(stripped, counts)
+        elif kind == "fish":
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for raw_line in text.splitlines():
+                if raw_line.startswith("- cmd:"):
+                    _record_history_command(raw_line[6:].strip().replace("\\n", "\n"), counts)
+        elif kind == "atuin":
+            try:
+                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                cur = conn.cursor()
+                cur.execute("SELECT command FROM history WHERE deleted_at IS NULL")
+                for (cmd_str,) in cur.fetchall():
+                    if cmd_str:
+                        _record_history_command(str(cmd_str), counts)
+                conn.close()
+            except (sqlite3.Error, OSError):
+                continue
+
+    return counts
+
+
+def compute_signal_score(entry: CommandEntry, has_doc_purpose: bool = False) -> float:
+    """Score a command entry by empirical history usage, shell surface, curation, and package role."""
+    score = 0.0
+    if entry.hits > 0:
+        score += 1000.0 + 100.0 * math.log1p(entry.hits)
+
+    if entry.kind == "alias":
+        score += 500.0
+    elif entry.kind == "function":
+        if entry.name.startswith("_"):
+            score -= 100.0
+        elif not entry.path or ("/oh-my-zsh/" not in entry.path and "/share/zsh/" not in entry.path):
+            score += 500.0
+        else:
+            score += 80.0
+
+    if entry.name in CURATED_PURPOSES:
+        score += 300.0
+    elif entry.name in EXACT_THEMES:
+        score += 180.0
+    elif has_doc_purpose and entry.origin in ("local", "nix"):
+        score += 220.0 if entry.origin == "local" else 150.0
+
+    pkg = entry.package.lower()
+    name_l = entry.name.lower()
+    if pkg and (name_l == pkg or pkg.startswith(name_l) or name_l in pkg):
+        score += 140.0
+
+    origin_bonus = {
+        "shell": 90.0,
+        "nix": 70.0,
+        "local": 55.0,
+        "homebrew": 30.0,
+        "wsl-win": 25.0,
+        "system": 0.0,
+    }
+    score += origin_bonus.get(entry.origin, 0.0)
+
+    if "/sbin/" in entry.path:
+        score -= 25.0
+    if entry.is_shadowed:
+        score -= 200.0
+    return round(score, 2)
+
+
+def select_top_entries(
+    entries: list[CommandEntry],
+    top_percent: float | None,
+) -> list[CommandEntry]:
+    """Retain the top `top_percent`% highest-signal entries while preserving display order."""
+    if top_percent is None or top_percent >= 100.0 or not entries:
+        return list(entries)
+    pct = max(1.0, min(100.0, float(top_percent)))
+    keep_count = max(1, round(len(entries) * pct / 100.0))
+    if keep_count >= len(entries):
+        return list(entries)
+    ranked = sorted(
+        entries,
+        key=lambda e: (-e.score, -e.hits, THEME_ORDER.get(e.theme, 99), e.name.lower(), e.id),
+    )
+    retained_ids = {e.id for e in ranked[:keep_count]}
+    return [e for e in entries if e.id in retained_ids]
+
+
 def collect_catalog(
     environ_path: str | None = None,
     shell_state_bytes: bytes = b"",
@@ -1361,10 +1572,12 @@ def collect_catalog(
     include_shadowed: bool = False,
     extra_man_roots: Iterable[Path] | None = None,
     home_dir: Path | None = None,
+    usage_counts: Counter[str] | None = None,
 ) -> list[CommandEntry]:
     """Scan PATH and optional shell state to build the full classified command catalog."""
     raw_path = os.environ.get("PATH", "") if environ_path is None else environ_path
     home_str = str((home_dir or Path.home()).resolve())
+    hits_map = usage_counts if usage_counts is not None else Counter()
     aliases, functions = parse_shell_state(shell_state_bytes)
     man_index = build_man_index(extra_man_roots)
     man_cache: dict[Path, str] = {}
@@ -1437,19 +1650,20 @@ def collect_catalog(
             purpose=purpose,
             target_cmd=target_cmd,
         )
-        entries.append(
-            CommandEntry(
-                id=f"alias:{name}",
-                name=name,
-                kind="alias",
-                subkind=sub,
-                theme=theme,
-                origin="shell",
-                purpose=purpose,
-                target=expansion,
-                shadows=shadows_bin,
-            )
+        alias_entry = CommandEntry(
+            id=f"alias:{name}",
+            name=name,
+            kind="alias",
+            subkind=sub,
+            theme=theme,
+            origin="shell",
+            purpose=purpose,
+            target=expansion,
+            shadows=shadows_bin,
+            hits=hits_map.get(name, 0),
         )
+        alias_entry.score = compute_signal_score(alias_entry)
+        entries.append(alias_entry)
 
     # 3. Materialize active shell functions (hiding _* completion/widget internals unless --all)
     for name in sorted(functions):
@@ -1481,20 +1695,21 @@ def collect_catalog(
             purpose=purpose,
             target_cmd=target_cmd,
         )
-        entries.append(
-            CommandEntry(
-                id=f"function:{name}",
-                name=name,
-                kind="function",
-                subkind="shell function",
-                theme=theme,
-                origin="shell",
-                purpose=purpose,
-                path=source_file,
-                target=clean_first,
-                shadows=shadows_bin,
-            )
+        fn_entry = CommandEntry(
+            id=f"function:{name}",
+            name=name,
+            kind="function",
+            subkind="shell function",
+            theme=theme,
+            origin="shell",
+            purpose=purpose,
+            path=source_file,
+            target=clean_first,
+            shadows=shadows_bin,
+            hits=hits_map.get(name, 0),
         )
+        fn_entry.score = compute_signal_score(fn_entry)
+        entries.append(fn_entry)
 
     # 4. Materialize primary PATH executables
     def _build_path_entry(
@@ -1506,11 +1721,13 @@ def collect_catalog(
     ) -> CommandEntry:
         kind, subkind, wrapped_target = inspect_file_structure(full_path, real)
         origin, package = resolve_origin_and_package(full_path, real, home_str)
+        script_doc = extract_script_purpose(real, kind, subkind) or (
+            extract_script_purpose(wrapped_target, "script", subkind) if wrapped_target else ""
+        )
         purpose = (
             CURATED_PURPOSES.get(cmd_name)
             or _get_man_desc(cmd_name, real)
-            or extract_script_purpose(real, kind, subkind)
-            or (extract_script_purpose(wrapped_target, "script", subkind) if wrapped_target else "")
+            or script_doc
             or fallback_purpose(cmd_name, kind, subkind, origin, package, full_path)
         )
         theme = classify_theme(
@@ -1521,7 +1738,7 @@ def collect_catalog(
             package=package,
             purpose=purpose,
         )
-        return CommandEntry(
+        path_entry = CommandEntry(
             id=f"path:{cmd_name}:{full_path}",
             name=cmd_name,
             kind=kind,
@@ -1535,7 +1752,10 @@ def collect_catalog(
             target=wrapped_target,
             shadows=shadowed_by,
             is_shadowed=is_shadowed_flag,
+            hits=hits_map.get(cmd_name, 0),
         )
+        path_entry.score = compute_signal_score(path_entry, has_doc_purpose=bool(script_doc))
+        return path_entry
 
     for cmd_name in sorted(primary_path_by_name):
         full_path, real = primary_path_by_name[cmd_name]
@@ -1646,12 +1866,30 @@ def _kind_badge(entry: CommandEntry) -> str:
     return entry.kind
 
 
+def _format_catalog_title(
+    shown_count: int,
+    total_available: int | None = None,
+    top_percent: float | None = None,
+) -> str:
+    if total_available is not None and total_available > shown_count:
+        pct_str = (
+            f"{int(top_percent)}"
+            if top_percent is not None and float(top_percent).is_integer()
+            else f"{top_percent:.1f}" if top_percent is not None else ""
+        )
+        suffix = f", top {pct_str}%" if pct_str else ""
+        return f"PATH & Shell Command Catalog ({shown_count} of {total_available} entries{suffix})"
+    return f"PATH & Shell Command Catalog ({shown_count} entries)"
+
+
 def render_pretty(
     entries: list[CommandEntry],
     group_by: str = "theme",
     stats_only: bool = False,
     color: bool = True,
     term_width: int | None = None,
+    total_available: int | None = None,
+    top_percent: float | None = None,
 ) -> str:
     """Render an ANSI-styled or plain grouped terminal catalog."""
     if term_width is not None:
@@ -1667,7 +1905,7 @@ def render_pretty(
 
     summary = summarize_catalog(entries)
     out: list[str] = []
-    out.append(c(Ansi.BOLD, f"PATH & Shell Command Catalog ({len(entries)} entries)"))
+    out.append(c(Ansi.BOLD, _format_catalog_title(len(entries), total_available, top_percent)))
     out.append(c(Ansi.DIM, "─" * min(width, 100)))
 
     kind_parts = [
@@ -1727,9 +1965,12 @@ def render_markdown(
     entries: list[CommandEntry],
     group_by: str = "theme",
     stats_only: bool = False,
+    total_available: int | None = None,
+    top_percent: float | None = None,
 ) -> str:
     summary = summarize_catalog(entries)
-    out: list[str] = [f"# PATH & Shell Command Catalog ({len(entries)} entries)", ""]
+    title = _format_catalog_title(len(entries), total_available, top_percent)
+    out: list[str] = [f"# {title}", ""]
     out.append("## Summary")
     out.append("")
     out.append(
@@ -1766,9 +2007,16 @@ def render_markdown(
     return "\n".join(out)
 
 
-def render_json(entries: list[CommandEntry], stats_only: bool = False) -> str:
+def render_json(
+    entries: list[CommandEntry],
+    stats_only: bool = False,
+    total_available: int | None = None,
+    top_percent: float | None = None,
+) -> str:
     payload: dict[str, object] = {
         "total": len(entries),
+        "total_available": total_available if total_available is not None else len(entries),
+        "top_percent": top_percent,
         "summary": summarize_catalog(entries),
     }
     if not stats_only:
@@ -1793,6 +2041,8 @@ def render_csv(entries: list[CommandEntry]) -> str:
             "target",
             "shadows",
             "is_shadowed",
+            "hits",
+            "score",
         ]
     )
     for e in entries:
@@ -1810,6 +2060,8 @@ def render_csv(entries: list[CommandEntry]) -> str:
                 e.target,
                 e.shadows,
                 e.is_shadowed,
+                e.hits,
+                e.score,
             ]
         )
     return buf.getvalue()
@@ -1838,6 +2090,8 @@ def render_inspect_card(entry: dict[str, object], color: bool = True) -> str:
     if entry.get("shadows"):
         label = "Shadowed :" if entry.get("is_shadowed") else "Overrides:"
         lines.append(f"{c(Ansi.BOLD, label)} {entry['shadows']}")
+    if entry.get("hits"):
+        lines.append(f"{c(Ansi.BOLD, 'History  :')} {entry['hits']} shell invocations")
     lines.append("")
     lines.append(c(Ansi.BOLD, "Purpose"))
     lines.append(f"  {entry.get('purpose', '')}")
@@ -2030,7 +2284,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "-a",
         "--all",
         action="store_true",
-        help="Include _* shell completion/widget functions and shadowed duplicate PATH executables",
+        help="Include all 100%% of PATH executables, _* shell functions, and shadowed duplicates",
+    )
+    p.add_argument(
+        "--top",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help=(
+            f"Retain only the top PCT%% (1-100) highest-signal commands by usage and curation "
+            f"(default: {int(DEFAULT_TOP_PERCENT)}%% when browsing; 100%% with --all or search query)"
+        ),
+    )
+    p.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Skip scanning local shell history files when scoring commands",
     )
     p.add_argument(
         "--shadowed",
@@ -2098,6 +2367,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(render_inspect_card(item, color=True))
         return 0
 
+    if args.top is not None and not (0.0 < args.top <= 100.0):
+        parser.error("--top must be between 1 and 100")
+
     shell_bytes = b""
     if args.shell_state:
         try:
@@ -2106,10 +2378,12 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             shell_bytes = b""
 
+    usage = Counter() if args.no_history else collect_usage_counts()
     entries = collect_catalog(
         shell_state_bytes=shell_bytes,
         include_all=args.all,
         include_shadowed=args.shadowed or args.only_shadowed,
+        usage_counts=usage,
     )
     filtered = filter_entries(
         entries,
@@ -2119,37 +2393,62 @@ def main(argv: list[str] | None = None) -> int:
         origins=args.origin,
         only_shadowed=args.only_shadowed,
     )
+    total_available = len(filtered)
+
+    if args.top is not None:
+        effective_top: float | None = args.top
+    elif args.all or args.only_shadowed or args.query or args.kind:
+        effective_top = None
+    else:
+        effective_top = DEFAULT_TOP_PERCENT
+
+    selected = select_top_entries(filtered, effective_top)
 
     if args.fzf:
-        return run_fzf_browser(filtered)
+        return run_fzf_browser(selected)
 
     fmt = "json" if args.json else args.format
     no_color_env = bool(os.environ.get("NO_COLOR"))
 
     if fmt == "json":
-        text = render_json(filtered, stats_only=args.stats)
+        text = render_json(
+            selected,
+            stats_only=args.stats,
+            total_available=total_available,
+            top_percent=effective_top,
+        )
         emit_output(text, use_pager=False)
     elif fmt == "csv":
-        text = render_csv(filtered)
+        text = render_csv(selected)
         emit_output(text, use_pager=False)
     elif fmt == "markdown":
-        text = render_markdown(filtered, group_by=args.group_by, stats_only=args.stats)
+        text = render_markdown(
+            selected,
+            group_by=args.group_by,
+            stats_only=args.stats,
+            total_available=total_available,
+            top_percent=effective_top,
+        )
         emit_output(text, use_pager=not args.no_pager)
     elif fmt == "plain":
         text = render_pretty(
-            filtered,
+            selected,
             group_by=args.group_by,
             stats_only=args.stats,
             color=False,
+            total_available=total_available,
+            top_percent=effective_top,
         )
         emit_output(text, use_pager=not args.no_pager)
     else:
         use_color = sys.stdout.isatty() and not no_color_env
         text = render_pretty(
-            filtered,
+            selected,
             group_by=args.group_by,
             stats_only=args.stats,
             color=use_color,
+            total_available=total_available,
+            top_percent=effective_top,
         )
         emit_output(text, use_pager=not args.no_pager and not args.stats)
     return 0
