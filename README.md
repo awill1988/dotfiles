@@ -1,71 +1,173 @@
-# dotfiles
+# MacBook Pro setup
 
-Pick a machine once. Open a shell in a project directory to select its
-developer identity. Leaving the project restores the machine default unless
-another rule matches. Business projects use the profile ID `yourmoodai`.
+**Who owns the Mac?** Both setups require Apple silicon.
 
-| Machine | Install target | Installed profiles | Default |
-| --- | --- | --- | --- |
-| [Personal MacBook](#personal-macbook) · Apple silicon | `macbook-personal` | `personal`, `work`, `yourmoodai` | `personal` |
-| [Work MacBook](#work-macbook) · Apple silicon | `macbook-work` | `work` | `work` |
-| [Personal Windows PC](#personal-windows-pc) · Debian WSL 2, x86-64 | `wsl-debian-personal` | `personal`, `work`, `yourmoodai` | `personal` |
+| Owner | Choose | What changes |
+| --- | --- | --- |
+| You, even if you use it for work | [Personal MacBook](#personal-macbook) | System settings, apps and three profiles |
+| Your employer | [Work MacBook](#work-macbook) | Work tools for your login only |
 
-## Before installing
+Start below on either Mac. For Windows, go to [Debian on WSL](#personal-windows-pc).
 
-1. Install Nix with `nix-command` and `flakes`. On a managed machine, use the
-   approved installation. Run the commands below in the checkout, inside
-   Debian for Windows. A neutral path such as `~/.local/src/dotfiles` works
-   across all three machines.
-2. Check `id -un`, `echo "$HOME"` and `uname -m`. Match the target in
-   [`userinfo.nix`](userinfo.nix). The checked-in account is `adam` with
-   `/Users/adam` on macOS and `/home/adam` on Debian. Review the identity,
-   project paths, signing settings and packages before switching.
-3. Back up existing shell and Git configuration. Preserve the previous
-   generation when upgrading. Personal builds may require SSH access to
-   private flake inputs such as `whip-it`. Use authorized credentials for
-   each account. Keep secrets out of Nix files and the Nix store.
+## Start here on either Mac
+
+### 1. Check the Mac and install missing tools
+
+Open **Terminal** and run these commands as your normal user.
+
+```sh
+uname -m
+id -un
+echo "$HOME"
+xcode-select -p
+nix --version
+```
+
+- Expect `arm64`. If you see `x86_64`, check for Rosetta or an Intel Mac.
+- Missing developer tools? Run `xcode-select --install` and finish the installer.
+- Missing Nix? Use [the macOS installer](https://nixos.org/download/) on your
+  Mac or your employer's approved installation on a work Mac. Reopen Terminal
+  and check `nix --version` again.
+
+### 2. Get the files and check your login
+
+Open your existing checkout or clone it with an authorized account.
+
+```sh
+mkdir -p "$HOME/.local/src"
+git clone https://github.com/awill1988/dotfiles.git "$HOME/.local/src/dotfiles"
+cd "$HOME/.local/src/dotfiles"
+```
+
+Stay in the checkout. Check the targets and enable flakes for this session.
+
+```sh
+grep -E '"macbook-(personal|work)" =' userinfo.nix
+export NIX_CONFIG="${NIX_CONFIG-}
+extra-experimental-features = nix-command flakes"
+```
+
+Expect `macbook-personal` and `macbook-work`. If either is missing, check
+the revision before continuing. In [`userinfo.nix`](userinfo.nix#L41),
+match your host's `username` and `homeDirectory` to step 1. The defaults
+are `adam` and `/Users/adam`. Check your email and project paths too.
+
+### 3. Protect existing files
+
+Back up existing shell, Git and client settings privately. Include
+`~/.config/profiles` and `~/.config/claude-secondary` if present. Personal
+[activation can replace client folders with links](modules/home/developer/profiles.nix#L1198).
+A rollback cannot recover deleted files.
 
 ## Platform activation & permissions
 
+Choose **one** path. Stop if a command fails.
+
 ### Personal MacBook
 
-This installs nix-darwin system policy and Home Manager together. Build the
-bootstrap target on first setup, then build the host.
+Run `/opt/homebrew/bin/brew --version`. Install [Homebrew](https://brew.sh/)
+if missing. The build uses GitHub SSH access to private dependencies such
+as `awill1988/whip-it`.
+
+**Build** without changing the running system.
 
 ```sh
-nix build .#darwinConfigurations.bootstrap-arm.system --out-link result-bootstrap
 nix build .#darwinConfigurations.macbook-personal.system
 ```
 
-Review [system changes and recovery](docs/macos.md#activate-and-verify).
-Prepare the snapshot on an existing managed Mac before switching. Only the
-system switch needs root.
+**Before switching**, review [system settings](docs/macos.md) and
+[apps](system/darwin/homebrew.nix#L64). Keep a current Mac backup. If
+nix-darwin is already installed, [save a checkpoint](docs/macos.md#save-a-personal-mac-checkpoint).
+
+**Apply** with your administrator password, then check the result.
 
 ```sh
 sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
 ./result/sw/bin/darwin-posture
 ```
 
+Review [mismatches or unknown checks](docs/macos.md#activate-and-verify).
+Skip to [verify your setup](#verify-your-setup).
+
 ### Work MacBook
 
-Use standalone Home Manager as the work user. It installs Bash, Zsh, Git,
-GitHub CLI, AWS CLI, the router and a `claude-secondary` launcher. It leaves
-system policy and Homebrew alone. Provide an approved `claude` executable on
-`PATH`, your work SSH signing key and the work AWS config separately.
+**Build** as your work user. These steps require neither `sudo` nor Homebrew.
 
 ```sh
 nix build --no-link .#checks.aarch64-darwin.work-profiles
 nix build .#homeConfigurations.macbook-work.activationPackage --out-link result-work
+./result-work/home-path/bin/profile-router --list-profiles
+```
+
+**Expect only `work`.** Already using Home Manager? [Save a checkpoint](docs/profiles.md#save-a-work-mac-checkpoint)
+before applying the setup.
+
+```sh
 ./result-work/activate
 ```
 
-Only `work` is installed. The router refuses configured personal and business
-roots. Existing files and credentials owned by this OS account remain
-accessible. See [one-way access](docs/profiles.md#one-way-access).
+You get Zsh, Bash, Git, GitHub CLI, AWS CLI and `claude-secondary`.
+Supply your approved `claude` executable, work signing key and
+`~/projects/arro/.aws/config` separately. Use work accounts only.
+The router refuses personal and business roots. [File isolation](docs/profiles.md#one-way-access)
+requires separate setup.
 
-### Personal Windows PC
+## Verify your setup
 
-Run inside Debian. This installs the Linux shell environment and WSL assets.
+Open a **new Terminal window** and run the following.
+
+```sh
+cd "$HOME"
+profile-router --list-profiles
+profile-router --show-profile
+```
+
+| Mac | Installed profiles | Selected at home |
+| --- | --- | --- |
+| Yours | `personal`, `work`, `yourmoodai` | `personal` |
+| Employer's | `work` | `work` |
+
+Changing folders selects your identity. If you have a work checkout,
+try going there and back.
+
+```sh
+cd "$HOME/projects/arro" && profile-router --explain
+cd "$HOME" && profile-router --show-profile
+```
+
+Expect `work`, then your default. On your Mac, `~/projects/yourmood.ai`
+selects `yourmoodai`. See [all project paths](docs/profiles.md#project-paths).
+
+In the project you plan to use, check your email, signing key and AWS configuration.
+
+```sh
+git var GIT_AUTHOR_IDENT
+git config --get user.signingkey
+profile-router --doctor
+```
+
+Configure any missing signing key before committing. The doctor checks AWS
+file access. Sign in to each service separately.
+
+## Update, retry or undo
+
+- **Update** — review the changes, then repeat step 2 in your checkout and
+  your Mac's build, checkpoint and activation steps.
+- **Build failed** — check private dependency access if a fetch failed.
+  Fix the error and retry the build.
+- **Activation stopped** — keep your original checkpoint. Back up conflicting
+  files before moving them aside, then retry activation.
+- **Undo an update** — [restore your personal Mac snapshot](docs/macos.md#rollback)
+  or run the saved `previous/activate` path as your work user. Verify again
+  in a new Terminal window.
+
+There is no full one-command uninstall. Restore changed files from backup
+and review installed apps and credentials separately.
+
+## Personal Windows PC
+
+Run in Debian WSL 2 on x86-64 with Nix and flakes enabled. This installs
+the Linux shell environment and WSL assets.
 For Windows settings, Debian root setup and recovery, follow the
 [WSL guide](docs/wsl.md#build-and-prepare-recovery) separately.
 
@@ -74,42 +176,7 @@ nix build .#homeConfigurations.wsl-debian-personal.activationPackage
 ./result/activate
 ```
 
-## Verify a new shell
-
-Start a fresh interactive Zsh or Bash, including in new tmux panes. Check at
-home and again from a configured project. `--doctor` checks readability of
-the selected AWS configuration. It makes no service requests.
-
-```sh
-cd "$HOME"
-profile-router --list-profiles
-profile-router --explain
-profile-router --doctor
-git var GIT_AUTHOR_IDENT
-git config --get user.signingkey
-```
-
-| Physical working directory | Profile on personal machines |
-| --- | --- |
-| `~/projects/personal`, `~/projects/awill1988` | `personal` |
-| `~/projects/arro` | `work` with `claude-secondary` |
-| `~/projects/arro/security-audit` | `work` with the audit AWS profile |
-| `~/projects/yourmood.ai`, `~/projects/yourmood-ai`, `~/projects/yourmood` | `yourmoodai` |
-| Anywhere else outside these trees | `personal` unless a folder override applies |
-
-Authenticate each service independently. Verify the Git email and signing
-key before committing, and the AWS profile and region before accessing AWS.
-A missing key on the work Mac requires work signing setup. To change a
-mapping, edit [the central routing rules](docs/profiles.md), rebuild and
-activate. `use_profile` can check a project's expectation only.
-
-## Updates and recovery
-
-Review changes to `flake.lock`, `userinfo.nix` and the target modules before
-repeating the target's build and activation. For standalone Home Manager,
-retain the previous generation with its `activate` script and run that script
-as the same user to roll back. Restore separately backed-up mutable files as
-needed. Use the platform guides for macOS system and Windows host recovery.
+## Development checks
 
 ```sh
 nix fmt -- --check

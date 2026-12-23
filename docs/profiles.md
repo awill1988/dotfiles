@@ -5,6 +5,16 @@ at installation. After activation, the physical working directory selects
 the profile. A new shell in an unmapped directory starts with the host
 default even when the parent shell exported another identity.
 
+## Project paths
+
+| Directory and descendants | Personal Mac or Debian WSL | Work Mac |
+| --- | --- | --- |
+| `~/projects/personal`, `~/projects/awill1988` | `personal` | Refused |
+| `~/projects/arro` | `work` | `work` |
+| `~/projects/arro/security-audit` | `work` with audit AWS settings | `work` with audit AWS settings |
+| `~/projects/yourmood.ai`, `~/projects/yourmood-ai`, `~/projects/yourmood` | `yourmoodai` | Refused |
+| Unmapped folder | `personal` | `work` |
+
 ## Configure a machine
 
 Edit [`userinfo.nix`](../userinfo.nix). A host's `availableProfiles` selects
@@ -108,6 +118,33 @@ only managed names. Extra local variables stay in routed child commands.
 - In a trusted direnv file, `use_profile work` succeeds only in a work
   directory. A conflicting request fails. An inherited `DEVELOPER_PROFILE`
   cannot choose a profile.
+
+## Save a work Mac checkpoint
+
+Before updating an existing standalone Home Manager installation, keep a
+reference to its active generation. This prevents garbage collection while
+you test the update. Run as your work user. A first install has no prior
+generation.
+
+```sh
+state="${XDG_STATE_HOME:-$HOME/.local/state}"
+previous="$state/home-manager/gcroots/current-home"
+if [ -x "$previous/activate" ]; then
+  checkpoint=$(mktemp -d "$state/dotfiles-XXXXXXXX") &&
+    nix-store --add-root "$checkpoint/previous" --indirect --realise "$(readlink -f "$previous")" &&
+    test -x "$checkpoint/previous/activate" &&
+    echo "$checkpoint/previous/activate"
+else
+  echo "No active Home Manager generation found at $previous"
+fi
+```
+
+Save the printed path ending in `previous/activate`. If you expected a
+previous generation and the script found none, check the Home Manager
+profile location before proceeding. Resume the [work setup](../README.md#work-macbook).
+
+To undo the update, run that saved path as the same user and open a fresh
+shell. Restore mutable client files from your private backup separately.
 
 ## One-way access
 

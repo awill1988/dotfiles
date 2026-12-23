@@ -88,7 +88,11 @@ Darwin and Nixpkgs inputs. It evaluates the shared policy on a synthetic user,
 without fetching unrelated application inputs or activating system settings.
 The flake's `darwin-policy` check additionally checks the full real host.
 
-## Activate and verify
+## Save a personal Mac checkpoint
+
+Run this from the checkout after building the personal system. It requires
+an existing nix-darwin installation with `/run/current-system`. For a first
+install, keep a full Mac backup and go directly to [activation](#activate-and-verify).
 
 Prepare a private snapshot before switching. The command captures only selected
 managed preference keys, preserving typed values and absence; firewall modes
@@ -102,8 +106,6 @@ policy_snapshot="$HOME/.local/state/darwin-policy/$(date -u +%Y%m%dT%H%M%SZ)"
 ./result/sw/bin/darwin-policy-recovery prepare "$policy_snapshot"
 nix-store --query --roots "$(readlink "$policy_snapshot/generation")"
 nix-store --query --roots "$(readlink "$policy_snapshot/recovery")"
-sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
-./result/sw/bin/darwin-posture
 ```
 
 The directory has mode `0700` and `snapshot.json` has mode `0600`. Repeating
@@ -112,7 +114,18 @@ use a new directory for a subsequent rollout. An incomplete snapshot is never
 overwritten or treated as ready. The editor's preparation task prompts for a
 snapshot name. Snapshot capture and rooting do not activate the proposed policy.
 
-Activation requires root; posture inspection does not. Verification must include
+Save the printed snapshot path for [rollback](#rollback). If preparation
+failed, stop before switching.
+
+## Activate and verify
+
+```sh
+sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
+./result/sw/bin/darwin-posture
+```
+
+Use administrator privileges for the switch. Run the posture check from
+your normal login. Verification must include
 the following behaviours in addition to preference readback:
 
 1. Lock manually, start the screen saver, and sleep/wake. Confirm immediate
