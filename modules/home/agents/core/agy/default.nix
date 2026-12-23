@@ -323,7 +323,6 @@ in
     };
 
     programs.zsh.shellAliases = {
-      g = "agy";
       gemini = "agy";
     };
   };

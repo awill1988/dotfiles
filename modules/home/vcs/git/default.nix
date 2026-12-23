@@ -330,7 +330,6 @@ in
         alias = {
           aicommit = "!git-aicommit";
           shamend = "!git-shamend";
-          arro-prs = "!arro-prs";
         };
         color.ui = "auto";
         commit.verbose = true;
@@ -500,14 +499,9 @@ in
       executable = true;
     };
 
-    home.shellAliases = {
-      aicommit = "git aicommit";
-    };
-
     home.packages = with pkgs; [
       git-ssh-sign
       gh
-      act
       maestro
       arro-prs
       git-aicommit

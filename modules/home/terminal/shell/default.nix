@@ -128,17 +128,6 @@ in
           "~"
         ];
         dotDir = "${config.xdg.configHome}/zsh";
-        plugins = [
-          {
-            name = "git-extra-commands";
-            src = pkgs.fetchFromGitHub {
-              owner = "unixorn";
-              repo = "git-extra-commands";
-              rev = "4d39286f349a7f50171829f06da77c5097b41f9d";
-              sha256 = "sha256-Dr9fOhVKrd3+t7dMBHX5PCRCwkeblAc9t2F/vvWiHc0=";
-            };
-          }
-        ];
         history = {
           size = 50000;
           save = 500000;
@@ -149,20 +138,18 @@ in
         };
         oh-my-zsh = {
           enable = true;
+          extraConfig = ''
+            zstyle ':omz:*' aliases no
+          '';
           plugins = [
             "sudo"
             "gcloud"
             "rust"
             "docker"
-            "docker-compose"
-            "git"
-            "python"
             "pip"
             "command-not-found"
             "npm"
-            "golang"
             "history-substring-search"
-            "tmux"
           ];
         };
         initContent = ''
@@ -209,41 +196,6 @@ in
             ${pkgs.coreutils}/bin/ls --color=auto --group-directories-first "$@"
           }
 
-          function trim_history() {
-            local trim_count="''${1:-10}"
-            local total keep tmp_file
-
-            if [[ ! "$trim_count" =~ ^[0-9]+$ ]] || (( trim_count < 1 )); then
-              echo "usage: trim_history [line_count]"
-              return 1
-            fi
-
-            if [[ -z "''${HISTFILE:-}" ]]; then
-              echo "histfile is not set"
-              return 1
-            fi
-
-            fc -W || return 1
-
-            if [[ ! -f "$HISTFILE" ]]; then
-              echo "histfile does not exist: $HISTFILE"
-              return 1
-            fi
-
-            total="$(${pkgs.coreutils}/bin/wc -l < "$HISTFILE")"
-            keep=$(( total - trim_count ))
-            tmp_file="$(${pkgs.coreutils}/bin/mktemp "''${HISTFILE}.XXXXXX")" || return 1
-
-            if (( keep > 0 )); then
-              ${pkgs.coreutils}/bin/head -n "$keep" "$HISTFILE" > "$tmp_file" || return 1
-            else
-              : > "$tmp_file"
-            fi
-
-            ${pkgs.coreutils}/bin/mv "$tmp_file" "$HISTFILE"
-            fc -R
-          }
-
           if [[ -n "''${GITHUB_TOKEN:-}" ]]; then
             _codex_nix_token="access-tokens = github.com=''${GITHUB_TOKEN}"
             if [[ -n "''${NIX_CONFIG:-}" ]]; then
@@ -253,32 +205,6 @@ in
             fi
             unset _codex_nix_token
           fi
-
-          function vid2gif() {
-            local input="$1"
-            local output="''${2:-$(basename "$input" | sed 's/\.[^.]*$/.gif/')}"
-            local width="''${3:-800}"
-            
-            if [[ -z "$input" ]]; then
-              echo "Usage: vid2gif input.mp4 [output.gif] [width]"
-              echo "Optimized for screen recordings with text"
-              return 1
-            fi
-            
-            echo "Converting $input to $output (width: $width px)..."
-            
-            ${pkgs.ffmpeg}/bin/ffmpeg -i "$input" \
-              -vf "fps=10,scale=$width:-1:flags=neighbor,split[s0][s1];[s0]palettegen=max_colors=64:reserve_transparent=1[p];[s1][p]paletteuse=dither=bayer:bayer_scale=2" \
-              -loop 0 "$output"
-            
-            if [[ $? -eq 0 ]]; then
-              local size=$(du -h "$output" | cut -f1)
-              echo "✅ Created: $output ($size)"
-            else
-              echo "❌ Conversion failed"
-              return 1
-            fi
-          }
 
           if test -f "$HOME/.env"; then
             set -a
@@ -360,11 +286,7 @@ in
       TERM = "xterm-256color";
       VISUAL = "${pkgs.vim}/bin/vim";
       CLICOLOR = "true";
-      RBENV_ROOT = "$HOME/.rbenv";
-      RBENV_SHELL = "zsh";
       LOCAL_BIN = "$HOME/.local/bin";
-      PYENV_HOME = "$HOME/.pyenv";
-      ELIXIR_PATH = "$HOME/.mix/escripts";
       GO111MODULE = "on";
       GOPATH = "$HOME/go";
       ANDROID_HOME = if pkgs.stdenv.isDarwin then "$HOME/Library/Android/sdk" else "$HOME/Android/Sdk";
@@ -381,42 +303,22 @@ in
       AWS_SHARED_CREDENTIALS_FILE = "${config.xdg.configHome}/aws/credentials";
       AWS_SSO_SESSION_CACHE_DIR = "${config.xdg.cacheHome}/aws/sso/cache";
       AWS_VAULT_PASS_CMD = "${pkgs.pass}/bin/pass";
-      PATH = "$LOCAL_BIN:/opt/homebrew/bin:/opt/homebrew/sbin:$PYENV_HOME/shims:$PYENV_HOME/bin:$ELIXIR_PATH:$GOPATH/bin:$RBENV_ROOT/plugins/ruby-build/bin:$HOME/google-cloud-sdk/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH:$CARGO_HOME/bin";
+      PATH = "$LOCAL_BIN:/opt/homebrew/bin:/opt/homebrew/sbin:$GOPATH/bin:$HOME/google-cloud-sdk/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH:$CARGO_HOME/bin";
     };
 
     home.shellAliases = {
       cmds = "__path_commands_interactive";
       commands = "__path_commands_interactive";
-      arro-prs = "arro-prs";
-      aprs = "arro-prs";
+      ll = "ls -lh";
+      l = "ls -lah";
       terraform = "tofu";
-      switch-yubikey = ''gpg-connect-agent "scd serialno" "learn --force" /bye'';
-      wanip = "dig @resolver4.opendns.com myip.opendns.com +short";
       wanip4 = "dig @resolver4.opendns.com myip.opendns.com +short -4";
-      wanip6 = "dig @resolver1.ipv6-sandbox.opendns.com AAAA myip.opendns.com +short -6";
-      mlx-serve-r1 = "source ~/.local/share/mlx-env/bin/activate && mlx_lm.server --model mlx-community/DeepSeek-R1-Distill-Qwen-32B-4bit --port 8082";
-      mlx-serve-qwen = "source ~/.local/share/mlx-env/bin/activate && mlx_lm.server --model mlx-community/Qwen2.5-Coder-32B-Instruct-4bit --port 8082";
-      mlx-setup-env = "source ~/.local/share/mlx-env/bin/activate && python3 -c 'import mlx_lm; print(\"Pre-loading DeepSeek-R1...\"); mlx_lm.load(\"mlx-community/DeepSeek-R1-Distill-Qwen-32B-4bit\"); print(\"Pre-loading Qwen-2.5-Coder...\"); mlx_lm.load(\"mlx-community/Qwen2.5-Coder-32B-Instruct-4bit\")'";
-    }
-    // optionalAttrs pkgs.stdenv.isDarwin {
-      lightswitch = "osascript -e  'tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode'";
-      restartaudio = "sudo killall coreaudiod";
     };
 
     home.activation.ensureCryptoDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       set -euo pipefail
       mkdir -p "${config.xdg.dataHome}/gnupg" "${config.xdg.dataHome}/password-store" "${config.xdg.configHome}/gpg"
       chmod 700 "${config.xdg.dataHome}/gnupg" "${config.xdg.dataHome}/password-store" "${config.xdg.configHome}/gpg"
-    '';
-
-    home.activation.setupLocalMlx = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      set -euo pipefail
-      MLX_ENV="$HOME/.local/share/mlx-env"
-      if [[ ! -d "$MLX_ENV" ]]; then
-        echo "seeding local mlx-lm virtual environment..."
-        ${pkgs.python3}/bin/python3 -m venv "$MLX_ENV"
-        "$MLX_ENV/bin/pip" install -U mlx-lm
-      fi
     '';
   };
 }

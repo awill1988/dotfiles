@@ -61,14 +61,11 @@ in
       less
       lsof
       watch
-      wget
       curl
-      socat
 
       # build & execution helpers
       vim
       gnumake
-      cmake
       pkg-config
       jq
       just

@@ -18,16 +18,17 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.packages = with pkgs; [
-      pkgs-unstable.opentofu
-      lazydocker
-      sqlite
-      mariadb.client
-      postgresql
-      jsonnet
-      protobuf
-      openssl
-      onnxruntime
-    ];
+    home.packages =
+      with pkgs;
+      [
+        pkgs-unstable.opentofu
+        lazydocker
+        sqlite
+        mariadb.client
+        postgresql
+        protobuf
+        openssl
+      ]
+      ++ optionals pkgs.stdenv.isLinux [ onnxruntime ];
   };
 }
