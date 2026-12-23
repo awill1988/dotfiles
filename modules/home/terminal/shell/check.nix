@@ -7,6 +7,7 @@ let
       home_config.home.packages;
   zshInit = home_config.programs.zsh.initContent;
   tmuxExtra = home_config.programs.tmux.extraConfig;
+  starshipConfig = home_config.xdg.configFile."starship.toml".source;
 in
 assert home_config.home.shellAliases.cmds == "__path_commands_interactive";
 assert home_config.home.shellAliases.commands == "__path_commands_interactive";
@@ -19,6 +20,8 @@ pkgs.runCommand "shell-commands-contracts"
       pkgs.python3
       pkgs.zsh
       pkgs.coreutils
+      pkgs.git
+      pkgs.starship
     ];
     PATH_COMMANDS_BIN = "${pathCommandsPkg}/bin/path-commands";
   }
@@ -75,6 +78,59 @@ pkgs.runCommand "shell-commands-contracts"
     assert ("sample-script", "shell-script") in by_name_kind
     assert by_name_kind[("sample-script", "shell-script")]["purpose"] == "Summarize synthetic build artifacts"
     assert "Thematic Distribution" in stats_txt
+    PY
+
+    # 3. Verify Starship git_status and cmd_duration spacing across clean, stashed, and dirty states
+    repo_dir="$tmpdir/savior"
+    mkdir -p "$repo_dir" "$tmpdir/starship-cache"
+    git -C "$repo_dir" init -q -b main
+    git -C "$repo_dir" config user.email "test@example.com"
+    git -C "$repo_dir" config user.name "Test"
+    git -C "$repo_dir" commit -q --allow-empty -m "init"
+
+    render_prompt() {
+      (
+        cd "$repo_dir"
+        HOME="$tmpdir/home" \
+        STARSHIP_CONFIG="${starshipConfig}" \
+        STARSHIP_CACHE="$tmpdir/starship-cache" \
+        STARSHIP_SHELL="zsh" \
+          starship prompt --terminal-width=120 --status=0 --cmd-duration="$1" --jobs=0
+      )
+    }
+
+    render_prompt 84908000 > "$tmpdir/prompt_clean.txt"
+
+    echo "stashed" > "$repo_dir/stash.txt"
+    git -C "$repo_dir" add stash.txt
+    git -C "$repo_dir" stash push -q -m "wip"
+    render_prompt 84908000 > "$tmpdir/prompt_stashed.txt"
+    render_prompt 0 > "$tmpdir/prompt_stashed_nodur.txt"
+
+    echo "dirty" > "$repo_dir/dirty.txt"
+    render_prompt 84908000 > "$tmpdir/prompt_dirty_stashed.txt"
+
+    python3 - "$tmpdir" <<'PY'
+    import pathlib, re, sys
+
+    base = pathlib.Path(sys.argv[1])
+
+    def first_line(name: str) -> str:
+        raw = (base / name).read_text(encoding="utf-8")
+        stripped = re.sub(r"%\{.*?\}", "", raw)
+        stripped = re.sub(r"\x1b\[[0-9;]*m", "", stripped).replace("\u200b", "")
+        lines = [line for line in stripped.splitlines() if line.strip()]
+        return lines[0].strip()
+
+    clean = first_line("prompt_clean.txt")
+    stashed = first_line("prompt_stashed.txt")
+    stashed_nodur = first_line("prompt_stashed_nodur.txt")
+    dirty_stashed = first_line("prompt_dirty_stashed.txt")
+
+    assert clean == "savior main 23h35m8s", f"unexpected clean prompt: {clean!r}"
+    assert stashed == "savior main ≡ 23h35m8s", f"unexpected stashed prompt: {stashed!r}"
+    assert stashed_nodur == "savior main ≡", f"unexpected stashed no-duration prompt: {stashed_nodur!r}"
+    assert dirty_stashed == "savior main* ≡ 23h35m8s", f"unexpected dirty+stashed prompt: {dirty_stashed!r}"
     PY
 
     touch "$out"
