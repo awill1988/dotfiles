@@ -28,7 +28,7 @@
     };
 
     mac-ci = {
-      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=agent-loop/fleet&rev=e5ddd151adccb6ae052befbf002dd46eee7246c2";
+      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=agent-loop/fleet&rev=c88418bd11852cd2084058db3b1f212285459487";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
     whip-it = {

@@ -343,17 +343,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798045714,
-        "narHash": "sha256-Me65eOGKrxKQuwdkJg0mFwhUaoLBPat/PiJACKw/32A=",
+        "lastModified": 1798045988,
+        "narHash": "sha256-XnIaGpevk/gj/zgyMpPxy5Jci5mR4M5XZxFJpA+o/WA=",
         "ref": "agent-loop/fleet",
-        "rev": "e5ddd151adccb6ae052befbf002dd46eee7246c2",
-        "revCount": 3,
+        "rev": "c88418bd11852cd2084058db3b1f212285459487",
+        "revCount": 4,
         "type": "git",
         "url": "ssh://git@github.com/awill1988/mac-ci.git"
       },
       "original": {
         "ref": "agent-loop/fleet",
-        "rev": "e5ddd151adccb6ae052befbf002dd46eee7246c2",
+        "rev": "c88418bd11852cd2084058db3b1f212285459487",
         "type": "git",
         "url": "ssh://git@github.com/awill1988/mac-ci.git"
       }
