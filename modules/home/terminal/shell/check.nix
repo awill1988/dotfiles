@@ -6,10 +6,13 @@ let
       (throw "duplicate path-commands in home.packages")
       home_config.home.packages;
   zshInit = home_config.programs.zsh.initContent;
+  tmuxExtra = home_config.programs.tmux.extraConfig;
 in
 assert home_config.home.shellAliases.cmds == "__path_commands_interactive";
 assert home_config.home.shellAliases.commands == "__path_commands_interactive";
 assert pkgs.lib.hasInfix "__path_commands_dump_zsh" zshInit;
+assert pkgs.lib.hasInfix "setw -g remain-on-exit off" tmuxExtra;
+assert !(pkgs.lib.hasInfix "remain-on-exit failed" tmuxExtra);
 pkgs.runCommand "shell-commands-contracts"
   {
     nativeBuildInputs = [

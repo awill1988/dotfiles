@@ -116,7 +116,7 @@ resolve_project_dir() {
 find_window_panes() {
   local target_win="$1"
   _tmux list-panes -t "$target_win" \
-    -F '#{pane_id}|#{pane_current_command}|#{@agent-drawer}|#{@agent-harness}' 2>/dev/null || true
+    -F '#{pane_id}|#{pane_current_command}|#{@agent-drawer}|#{@agent-harness}|#{pane_dead}' 2>/dev/null || true
 }
 
 cmd_toggle_nvim() {
@@ -129,9 +129,16 @@ cmd_toggle_nvim() {
   proj_dir="$(resolve_project_dir "$target_win" "$active_pane")"
 
   local nvim_pane="" agent_pane=""
-  local pid pcmd pdrawer pharness
-  while IFS='|' read -r pid pcmd pdrawer pharness; do
+  local -a dead_nvim_panes=()
+  local pid pcmd pdrawer pharness pdead
+  while IFS='|' read -r pid pcmd pdrawer pharness pdead; do
     [ -n "$pid" ] || continue
+    if [ "${pdead:-0}" = "1" ]; then
+      if [ "$pdrawer" = "nvim" ] || [ "$pcmd" = "nvim" ]; then
+        dead_nvim_panes+=("$pid")
+      fi
+      continue
+    fi
     if [ "$pdrawer" = "nvim" ] || [ "$pcmd" = "nvim" ]; then
       [ -n "$nvim_pane" ] || nvim_pane="$pid"
     fi
@@ -149,10 +156,20 @@ cmd_toggle_nvim() {
     fi
     nvim_pane="$(_tmux split-window -hbf -l "${NVIM_SPLIT_PERCENT}%" \
       -t "$target_win" -c "$proj_dir" -P -F '#{pane_id}' "$NVIM_BIN .")"
+    _tmux set-option -p -t "$nvim_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$nvim_pane" @agent-drawer "nvim" >/dev/null 2>&1 || true
+    local dead_pid
+    for dead_pid in "${dead_nvim_panes[@]+"${dead_nvim_panes[@]}"}"; do
+      _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+    done
     _tmux select-pane -t "$nvim_pane" || true
     return 0
   fi
+
+  local dead_pid
+  for dead_pid in "${dead_nvim_panes[@]+"${dead_nvim_panes[@]}"}"; do
+    _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+  done
 
   if [ "$zoomed" = "1" ]; then
     _tmux resize-pane -Z -t "$target_win" || true
@@ -177,9 +194,16 @@ cmd_toggle_shell() {
   proj_dir="$(resolve_project_dir "$target_win" "$active_pane")"
 
   local shell_pane="" agent_pane=""
-  local pid pdrawer pharness
-  while IFS='|' read -r pid _ pdrawer pharness; do
+  local -a dead_shell_panes=()
+  local pid pdrawer pharness pdead
+  while IFS='|' read -r pid _ pdrawer pharness pdead; do
     [ -n "$pid" ] || continue
+    if [ "${pdead:-0}" = "1" ]; then
+      if [ "$pdrawer" = "shell" ]; then
+        dead_shell_panes+=("$pid")
+      fi
+      continue
+    fi
     if [ "$pdrawer" = "shell" ]; then
       [ -n "$shell_pane" ] || shell_pane="$pid"
     fi
@@ -197,10 +221,20 @@ cmd_toggle_shell() {
     fi
     shell_pane="$(_tmux split-window -vf -l "${SHELL_SPLIT_PERCENT}%" \
       -t "$target_win" -c "$proj_dir" -P -F '#{pane_id}' "$SHELL_BIN")"
+    _tmux set-option -p -t "$shell_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$shell_pane" @agent-drawer "shell" >/dev/null 2>&1 || true
+    local dead_pid
+    for dead_pid in "${dead_shell_panes[@]+"${dead_shell_panes[@]}"}"; do
+      _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+    done
     _tmux select-pane -t "$shell_pane" || true
     return 0
   fi
+
+  local dead_pid
+  for dead_pid in "${dead_shell_panes[@]+"${dead_shell_panes[@]}"}"; do
+    _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+  done
 
   if [ "$zoomed" = "1" ]; then
     _tmux resize-pane -Z -t "$target_win" || true
@@ -231,10 +265,21 @@ cmd_promote_ide() {
     _tmux resize-pane -Z -t "$target_win" || true
   fi
 
-  local nvim_pane="" shell_pane="" agent_pane=""
-  local pid pcmd pdrawer pharness
-  while IFS='|' read -r pid pcmd pdrawer pharness; do
+  local nvim_pane="" shell_pane="" agent_pane="" first_live_pane="" active_is_live="no"
+  local -a dead_drawers=()
+  local pid pcmd pdrawer pharness pdead
+  while IFS='|' read -r pid pcmd pdrawer pharness pdead; do
     [ -n "$pid" ] || continue
+    if [ "${pdead:-0}" = "1" ]; then
+      if [ "$pdrawer" = "nvim" ] || [ "$pdrawer" = "shell" ] || [ "$pcmd" = "nvim" ]; then
+        dead_drawers+=("$pid")
+      fi
+      continue
+    fi
+    [ -n "$first_live_pane" ] || first_live_pane="$pid"
+    if [ "$pid" = "$active_pane" ]; then
+      active_is_live="yes"
+    fi
     if [ "$pdrawer" = "nvim" ] || [ "$pcmd" = "nvim" ]; then
       [ -n "$nvim_pane" ] || nvim_pane="$pid"
     fi
@@ -246,20 +291,34 @@ cmd_promote_ide() {
     fi
   done < <(find_window_panes "$target_win")
 
-  local anchor="${agent_pane:-$active_pane}"
+  local anchor="$agent_pane"
+  if [ -z "$anchor" ]; then
+    if [ "$active_is_live" = "yes" ]; then
+      anchor="$active_pane"
+    else
+      anchor="${first_live_pane:-$target_win}"
+    fi
+  fi
 
   if [ -z "$nvim_pane" ]; then
     nvim_pane="$(_tmux split-window -vbf -l 70% \
       -t "$anchor" -c "$proj_dir" -P -F '#{pane_id}' \
       "$NVIM_BIN '+Neotree filesystem show position=left' .")"
+    _tmux set-option -p -t "$nvim_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$nvim_pane" @agent-drawer "nvim" >/dev/null 2>&1 || true
   fi
 
   if [ -z "$shell_pane" ]; then
     shell_pane="$(_tmux split-window -hb -l 50% \
       -t "$anchor" -c "$proj_dir" -P -F '#{pane_id}' "$SHELL_BIN")"
+    _tmux set-option -p -t "$shell_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$shell_pane" @agent-drawer "shell" >/dev/null 2>&1 || true
   fi
+
+  local dead_pid
+  for dead_pid in "${dead_drawers[@]+"${dead_drawers[@]}"}"; do
+    _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+  done
 
   _tmux select-pane -t "$nvim_pane" || true
 }
@@ -274,12 +333,18 @@ cmd_toggle_agent() {
   proj_dir="$(resolve_project_dir "$target_win" "$active_pane")"
 
   local agent_pane=""
-  local pid pharness
-  while IFS='|' read -r pid _ _ pharness; do
+  local -a dead_agent_panes=()
+  local pid pharness pdead
+  while IFS='|' read -r pid _ _ pharness pdead; do
     [ -n "$pid" ] || continue
+    if [ "${pdead:-0}" = "1" ]; then
+      if [ -n "$pharness" ]; then
+        dead_agent_panes+=("$pid")
+      fi
+      continue
+    fi
     if [ -n "$pharness" ]; then
-      agent_pane="$pid"
-      break
+      [ -n "$agent_pane" ] || agent_pane="$pid"
     fi
   done < <(find_window_panes "$target_win")
 
@@ -296,10 +361,20 @@ cmd_toggle_agent() {
     agent_pane="$(_tmux split-window -h -l 40% \
       -t "$target_win" -c "$proj_dir" -P -F '#{pane_id}' \
       "env AGENT_LAUNCH_MODE=direct $(printf '%q' "$agent_bin")")"
+    _tmux set-option -p -t "$agent_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$agent_pane" @agent-harness "$agent_name" >/dev/null 2>&1 || true
+    local dead_pid
+    for dead_pid in "${dead_agent_panes[@]+"${dead_agent_panes[@]}"}"; do
+      _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+    done
     printf '%s\n' "$agent_pane"
     return 0
   fi
+
+  local dead_pid
+  for dead_pid in "${dead_agent_panes[@]+"${dead_agent_panes[@]}"}"; do
+    _tmux kill-pane -t "$dead_pid" >/dev/null 2>&1 || true
+  done
 
   if [ "$zoomed" = "1" ]; then
     _tmux resize-pane -Z -t "$target_win" || true
@@ -392,9 +467,11 @@ cmd_exec() {
     cur_pane="$(_tmux display-message -p '#{pane_id}' 2>/dev/null || true)"
     cur_win="$(_tmux display-message -p '#{session_name}:#{window_index}' 2>/dev/null || true)"
     if [ -n "$cur_pane" ]; then
+      _tmux set-option -p -t "$cur_pane" remain-on-exit off >/dev/null 2>&1 || true
       _tmux set-option -p -t "$cur_pane" @agent-harness "$agent_name" >/dev/null 2>&1 || true
     fi
     if [ -n "$cur_win" ]; then
+      _tmux set-window-option -t "$cur_win" remain-on-exit off >/dev/null 2>&1 || true
       cur_proj="$(_tmux show-option -qv -t "$cur_win" @project-dir 2>/dev/null || true)"
       if [ -z "$cur_proj" ]; then
         _tmux set-option -t "$cur_win" @project-dir "$cwd" >/dev/null 2>&1 || true
@@ -443,6 +520,7 @@ cmd_exec() {
     local nvim_pane
     nvim_pane="$(_tmux split-window -hbf -l "${NVIM_SPLIT_PERCENT}%" \
       -t "$agent_pane" -c "$cwd" -P -F '#{pane_id}' "$NVIM_BIN .")"
+    _tmux set-option -p -t "$nvim_pane" remain-on-exit off >/dev/null 2>&1 || true
     _tmux set-option -p -t "$nvim_pane" @agent-drawer "nvim" >/dev/null 2>&1 || true
     _tmux select-pane -t "$agent_pane" || true
   elif [ "$mode" = "ide" ]; then
