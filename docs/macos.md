@@ -226,3 +226,31 @@ Darwin store optimisation remains disabled because of the documented APFS
 failure in `system/common.nix:35`. Spotlight exclusion remains limited to
 `/nix`. Sandbox builds, FSKit migration, outbound filtering, Homebrew pinning,
 and concurrency tuning require separate compatibility or measurement trials.
+
+## Isolated CI workers
+
+Keep the personal laptop on `macbook-personal`. It runs the controller
+and can host a disposable guest. Use `mac-runner` only on the second
+Mac. It has no personal Home Manager profile. Build on a trusted host
+with access to the private input before switching either system.
+
+```sh
+nix build --no-link .#darwinConfigurations.macbook-personal.system
+nix build --no-link .#darwinConfigurations.mac-runner.system
+```
+
+Review administrator activation first. It provisions `_macci` with
+UID and GID 470, a restricted privileged Softnet binary and a fixed
+worker command. Only the hybrid operator can invoke that command locally
+without a password as `_macci`. Keep personal credentials on the controller.
+
+Follow the [pinned worker guide](https://github.com/awill1988/mac-ci/blob/2f3a1bbacb0d8c87e2342f166b4c6de4b3c23b3b/README.md)
+for image requirements and SSH restrictions. From a trusted organization
+checkout, run `mac-ci setup hybrid`, then `mac-ci smoke savior` and
+`mac-ci doctor`. On the second Mac run `mac-ci setup worker` and pin
+its SSH host key. On the controller run `mac-ci enroll ALIAS` and repeat
+the smoke test. Confirm one job only after reviewing its revision.
+
+To roll back, drain active jobs with `mac-ci uninstall`, remove the worker
+key, disable the managed helper as described in the guide and revert the
+Darwin generation. The controller preserves evidence and guest templates.

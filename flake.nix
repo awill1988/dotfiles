@@ -27,6 +27,10 @@
       flake = false;
     };
 
+    mac-ci = {
+      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=main&rev=2f3a1bbacb0d8c87e2342f166b4c6de4b3c23b3b";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+    };
     whip-it = {
       url = "git+ssh://git@github.com/awill1988/whip-it.git?ref=main";
       flake = false;
@@ -220,11 +224,27 @@
           ];
         };
 
+        mac-runner = darwinSystem {
+          system = "aarch64-darwin";
+          modules = [
+            inputs.mac-ci.darwinModules.default
+            {
+              system.stateVersion = 5;
+              programs.mac-ci.role = "worker";
+            }
+          ];
+        };
+
         macbook-personal = darwinSystem {
           system = "aarch64-darwin";
           modules = nixDarwinCommonModules ++ [
+            inputs.mac-ci.darwinModules.default
             ./system/darwin/host-mac.nix
             {
+              programs.mac-ci = {
+                role = "hybrid";
+                operator = primaryUserInfo.hosts.macbook-personal.username;
+              };
               users.primaryUser = {
                 username = primaryUserInfo.hosts.macbook-personal.username;
                 fullName = primaryUserInfo.baseline.identity.fullName;
