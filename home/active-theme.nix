@@ -1,1 +1,1 @@
-"catppuccin-mocha"
+"evergreen-noel-dark"

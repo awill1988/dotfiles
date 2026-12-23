@@ -37,8 +37,8 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    stylix = {
-      url = "github:danth/stylix/release-25.11";
+    theme = {
+      url = "github:awill1988/theme/3e26966acaff24186577c712c832864bfed50acd";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -145,11 +145,8 @@
           {
             nixpkgs = nixpkgsConfig;
             users.users.${primaryUser.username}.home = "/Users/${primaryUser.username}";
-            # useGlobalPkgs intentionally NOT set: stylix wires nixpkgs.config
-            # inside the home-manager scope, which collides with useGlobalPkgs
-            # and emits a deprecation warning. instead, give home-manager its
-            # own nixpkgs eval seeded with the same config + overlays as the
-            # darwin one so cf2tf, pkgs-unstable, etc. remain visible to HM.
+            # Home Manager evaluates its own nixpkgs instance seeded with the
+            # same config + overlays as Darwin so custom overlays remain visible.
             home-manager.backupFileExtension = "backup";
             home-manager.users.${primaryUser.username} = {
               nixpkgs = nixpkgsConfig;
@@ -361,6 +358,16 @@
               else
                 self.homeConfigurations.wsl-debian-personal.config;
           };
+          theme = import ./home/theme-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            flake_inputs = inputs;
+            home_manager_modules = self.homeManagerModules;
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
           agent-prompts = import ./modules/home/agents/orchestration/agent-prompts/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
             prompts_src = inputs.prompts;
@@ -440,7 +447,7 @@
         home-config-files = import ./home/config-files.nix;
         home-fonts = import ./home/fonts.nix;
         home-theme = import ./home/theme.nix;
-        home-stylix = inputs.stylix.homeModules.stylix;
+        home-theme-upstream = inputs.theme.homeManagerModules.default;
         home-wsl = import ./home/wsl.nix;
 
         # AI Agents & MCP Ecosystem

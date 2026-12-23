@@ -45,9 +45,6 @@ in
           };
           general = {
             working_directory = "${config.home.homeDirectory}/projects";
-            import = [
-              "${config.xdg.configHome}/alacritty/current-theme.toml"
-            ];
           };
           scrolling.history = 10000;
           keyboard.bindings = [
@@ -62,6 +59,7 @@ in
             args = [ "-l" ];
           };
           font = {
+            size = config.ext.fonts.monospace_size;
             normal = {
               family = font_family;
               style = "Regular";
@@ -157,33 +155,6 @@ in
             export GPG_TTY="$(${pkgs.coreutils}/bin/tty 2>/dev/null || true)"
           fi
           export SSH_AUTH_SOCK="''${SSH_AUTH_SOCK:-$(${pkgs.gnupg}/bin/gpgconf --list-dirs agent-ssh-socket 2>/dev/null || true)}"
-
-          if [ -f "$HOME/.local/state/theme/env.zsh" ]; then
-            source "$HOME/.local/state/theme/env.zsh"
-          fi
-
-          if command -v theme-switch >/dev/null 2>&1; then
-            theme-switch sync-host --quiet 2>/dev/null || true
-          fi
-
-          TRAPUSR1() {
-            if [ -f "$HOME/.local/state/theme/env.zsh" ]; then
-              source "$HOME/.local/state/theme/env.zsh"
-            fi
-            if (( $+functions[zle] )) && [ -n "''${WIDGET:-}" ]; then
-              zle reset-prompt 2>/dev/null || true
-            fi
-          }
-
-          _check_active_theme() {
-            local state_dir="$HOME/.local/state/theme"
-            if [[ -r "$state_dir/active-theme" && -r "$state_dir/polarity" && -r "$state_dir/env.zsh" ]] &&
-               [[ "$(<"$state_dir/active-theme")" != "''${ACTIVE_THEME:-}" || "$(<"$state_dir/polarity")" != "''${THEME_POLARITY:-}" ]]; then
-              source "$state_dir/env.zsh"
-            fi
-          }
-          autoload -Uz add-zsh-hook
-          add-zsh-hook precmd _check_active_theme
 
           if [ -t 0 ] && command -v ${pkgs.pass}/bin/pass >/dev/null 2>&1; then
             if [ -n "''${PASSWORD_STORE_DIR:-}" ] && [ ! -f "''${PASSWORD_STORE_DIR}/.gpg-id" ] && [ -n "''${KEY_ID:-}" ]; then
