@@ -454,7 +454,12 @@ cmd_exec() {
     exit 0
   fi
 
-  exec _tmux attach-session -t "$session"
+  # exec requires an executable; preserve the socket routing used during setup.
+  if [ -n "${AGENT_MUX_TMUX_SOCKET:-}" ]; then
+    exec tmux -L "$AGENT_MUX_TMUX_SOCKET" -f "${AGENT_MUX_TMUX_CONF:-/dev/null}" attach-session -t "$session"
+  else
+    exec tmux attach-session -t "$session"
+  fi
 }
 
 subcmd="${1:-help}"
