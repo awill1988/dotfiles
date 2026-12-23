@@ -38,13 +38,7 @@ let
 
       # Plugin commands such as `plugin test` require the subcommand before any options.
       if [[ "''${1-}" != plugin && "''${1-}" != plugins ]]; then
-        polarity="${config.home.sessionVariables.THEME_POLARITY or "dark"}"
-        if [[ -r "$HOME/.local/state/theme/polarity" ]]; then
-          polarity="$(<"$HOME/.local/state/theme/polarity")"
-        fi
-        case "$polarity" in
-          light|dark) set -- --settings "{\"theme\":\"$polarity-ansi\"}" "$@" ;;
-        esac
+        set -- --settings '{"theme":"custom:terminal-current"}' "$@"
       fi
 
       export DISABLE_AUTOUPDATER=1

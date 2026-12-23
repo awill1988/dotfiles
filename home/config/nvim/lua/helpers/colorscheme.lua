@@ -48,29 +48,17 @@ local function get_stylix_palette()
 	}
 end
 
-local function get_active_polarity()
-	local state_path = vim.fn.expand("~/.local/state/theme/polarity")
-	local state_content = read_file(state_path)
-	if state_content and state_content ~= "" then
-		local pol = state_content:gsub('["\r\n%s]', "")
-		if pol == "dark" or pol == "light" then
-			return pol
-		end
-	end
-	return nil
-end
+local state_dir = vim.fn.expand("~/.local/state/theme")
 
-local function get_active_theme_file()
-	local state_path = vim.fn.expand("~/.local/state/theme/active-theme")
-	local state_content = read_file(state_path)
-	if state_content and state_content ~= "" then
-		local theme = state_content:gsub('["\r\n%s]', "")
-		if theme ~= "" then
-			return theme
-		end
+local function snapshot()
+	local content = read_file(state_dir .. "/theme.json")
+	if not content then
+		return nil
 	end
-
-	return nil
+	local ok, data = pcall(vim.json.decode, content)
+	if ok and type(data) == "table" and type(data.base16) == "table" and data.slug then
+		return data
+	end
 end
 
 local function detect_polarity(base00, theme_name)
@@ -168,29 +156,13 @@ local function apply_native_theme(theme_name, polarity)
 end
 
 function M.apply()
+	local current = snapshot()
+	local fallback = get_stylix_palette()
 	local env_palette = get_env_palette()
-	local stylix_data = get_stylix_palette()
-	local file_theme = get_active_theme_file()
-	local env_theme = vim.env.ACTIVE_THEME
-
-	local theme_name
-	local polarity
-	local palette
-
-	local state_polarity = get_active_polarity()
-
-	if env_palette then
-		palette = env_palette
-		theme_name = file_theme or env_theme or "stylix"
-		polarity = state_polarity or vim.env.NVIM_THEME_POLARITY or detect_polarity(env_palette.base00, theme_name)
-	else
-		palette = stylix_data and stylix_data.palette
-		theme_name = file_theme or env_theme or (stylix_data and stylix_data.slug) or "catppuccin-mocha"
-		polarity = state_polarity
-			or (palette and palette.base00 and detect_polarity(palette.base00, theme_name))
-			or detect_polarity(nil, theme_name)
-	end
-	polarity = polarity or "dark"
+	local palette = (current and current.base16) or env_palette or (fallback and fallback.palette)
+	local theme_name = (current and current.slug) or vim.env.ACTIVE_THEME or (fallback and fallback.slug) or "catppuccin-mocha"
+	local polarity = (current and current.polarity) or vim.env.NVIM_THEME_POLARITY
+		or detect_polarity(palette and palette.base00, theme_name)
 
 	vim.opt.background = polarity
 
@@ -199,12 +171,12 @@ function M.apply()
 		vim.opt.runtimepath:prepend(base16_path)
 	end
 
-	local applied_native = apply_native_theme(theme_name, polarity)
+	local applied_native = not current and apply_native_theme(theme_name, polarity)
 	if palette and (not applied_native or env_palette) then
 		apply_base16(palette)
 	end
 
-	if palette and env_palette then
+	if palette and (current or env_palette) then
 		vim.api.nvim_set_hl(0, "Normal", { bg = palette.base00, fg = palette.base05 })
 	end
 
@@ -223,44 +195,24 @@ function M.toggle()
 end
 
 function M.auto_sync()
-	local file_theme = get_active_theme_file()
-	local stylix_data = get_stylix_palette()
-	local target_polarity = nil
-	if stylix_data and stylix_data.palette then
-		target_polarity = detect_polarity(stylix_data.palette.base00, file_theme or stylix_data.slug)
-	elseif file_theme then
-		target_polarity = detect_polarity(nil, file_theme)
-	end
-
-	if target_polarity and target_polarity ~= vim.o.background then
-		M.apply()
-	elseif file_theme and vim.g.colors_name and file_theme ~= vim.g.colors_name then
+	local current = snapshot()
+	if current and (current.slug ~= vim.g.colors_name or current.polarity ~= vim.o.background) then
 		M.apply()
 	end
 end
 
-local active_watchers = {}
+local watcher
 
 function M.setup_auto_sync()
-	local watch_paths = {
-		vim.fn.expand("~/.config/stylix/palette.json"),
-		vim.fn.expand("~/.local/state/theme/active-theme"),
-		vim.fn.expand("~/.local/state/theme/polarity"),
-	}
-
-	for _, path in ipairs(watch_paths) do
-		if vim.fn.filereadable(path) == 1 and not active_watchers[path] then
-			local fs_event = vim.uv.new_fs_event()
-			if fs_event then
-				local ok = pcall(fs_event.start, fs_event, path, {}, vim.schedule_wrap(function(err, _, _)
-					if not err then
-						M.apply()
-					end
-				end))
-				if ok then
-					active_watchers[path] = fs_event
+	-- Watch the directory because the selector replaces the snapshot atomically.
+	if not watcher and vim.fn.isdirectory(state_dir) == 1 then
+		watcher = vim.uv.new_fs_event()
+		if watcher then
+			watcher:start(state_dir, {}, vim.schedule_wrap(function(err, filename)
+				if not err and filename == "theme.json" then
+					M.apply()
 				end
-			end
+			end))
 		end
 	end
 

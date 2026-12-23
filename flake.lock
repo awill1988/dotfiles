@@ -547,6 +547,8 @@
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay",
         "stylix": "stylix",
+        "terminal-demos": "terminal-demos",
+        "terminal-themes": "terminal-themes",
         "uv2nix": "uv2nix",
         "whip-it": "whip-it"
       }
@@ -663,6 +665,46 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
+        "type": "github"
+      }
+    },
+    "terminal-demos": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797996951,
+        "narHash": "sha256-VpOSJ6h1wkzB0QppSZjUlLlEGUiM6qQ9IfmK84MmwBY=",
+        "owner": "awill1988",
+        "repo": "terminal-demos",
+        "rev": "7376c9fba280545b8193b4578ea68d040290f003",
+        "type": "github"
+      },
+      "original": {
+        "owner": "awill1988",
+        "repo": "terminal-demos",
+        "type": "github"
+      }
+    },
+    "terminal-themes": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797996949,
+        "narHash": "sha256-FypvouOC263Pa1tT20vOsxkshMmC01ZvVIg64O0nA04=",
+        "owner": "awill1988",
+        "repo": "terminal-themes",
+        "rev": "1393fd8dedcb008d869ec20d78a32a622f5b50af",
+        "type": "github"
+      },
+      "original": {
+        "owner": "awill1988",
+        "repo": "terminal-themes",
         "type": "github"
       }
     },

@@ -37,6 +37,8 @@ in
         set-environment -gu __HM_SESS_VARS_SOURCED
         set-environment -gu __HM_ZSH_SESS_VARS_SOURCED
         # gpakosz-inspired ergonomics
+        source-file -q ~/.local/state/theme/tmux
+        bind T display-popup -E "${config.programs.terminal-themes.package}/bin/theme-switch pick"
         set -g prefix2 C-a
         bind C-a send-prefix -2
         set -g base-index 1

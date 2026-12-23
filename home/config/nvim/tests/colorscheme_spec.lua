@@ -58,4 +58,20 @@ vim.fn.jobstart = jobstart
 assert(vim.deep_equal(toggle_command, { "theme-switch", "toggle-mode" }), "toggle must use the shared selector")
 assert(vim.g.colors_name == "catppuccin-latte", "toggle must apply the completed selection")
 
+local runtime = vim.fn.expand("~/.local/state/theme/theme.json")
+if vim.env.THEME_TEST_HOME == vim.env.HOME then
+	vim.fn.mkdir(vim.fn.fnamemodify(runtime, ":h"), "p")
+	local selected = {}
+	for index, color in ipairs(palette) do
+		selected[string.format("base%02X", index - 1)] = color
+		vim.env[string.format("NVIM_THEME_BASE%02X", index - 1)] = "#112233"
+	end
+	selected.base00 = "#F4EDE4"
+	local snapshot = { slug = "atelier-light", polarity = "light", base16 = selected }
+	vim.fn.writefile({ vim.json.encode(snapshot) }, runtime)
+	colorscheme.apply()
+	assert(vim.g.colors_name == "atelier-light" and vim.o.background == "light")
+	assert(vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg == tonumber("F4EDE4", 16))
+end
+
 print("colorscheme-tests-ok")

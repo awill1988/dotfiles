@@ -32,6 +32,16 @@
       flake = false;
     };
 
+    terminal-themes = {
+      url = "github:awill1988/terminal-themes";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    terminal-demos = {
+      url = "github:awill1988/terminal-demos";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     ava-mcp = {
       url = "github:awill1988/ava-mcp";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -297,6 +307,14 @@
       checks = forAllSystems (
         system:
         {
+          terminal-tools = import ./home/terminal-tools-check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
           savior = import ./modules/home/agents/orchestration/savior/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
             home_config =
@@ -392,6 +410,8 @@
       homeManagerModules = {
         home-config-files = import ./home/config-files.nix;
         home-fonts = import ./home/fonts.nix;
+        terminal-themes = inputs.terminal-themes.homeManagerModules.default;
+        terminal-demos = inputs.terminal-demos.homeManagerModules.default;
         home-theme = import ./home/theme.nix;
         home-stylix = inputs.stylix.homeModules.stylix;
         home-wsl = import ./home/wsl.nix;

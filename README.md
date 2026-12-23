@@ -47,6 +47,8 @@ commands in the WSL guide.
 - `home/` contains user configuration and themes; `system/` contains platform
   policy. `flake.nix` composes the targets and pins dependencies through
   `flake.lock`.
+- [Terminal themes and demos](docs/terminal-tools.md) covers switching palettes,
+  capturing a window, rendering scripts, and captioning edited clips.
 - `home/config/contextforge/mcp-servers.toml` declares the personal gateway
   registry. See [ContextForge operations](modules/home/agents/agent-tools/contextforge/README.md).
 

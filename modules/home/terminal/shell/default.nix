@@ -7,6 +7,26 @@
 with lib;
 let
   cfg = config.modules.terminal.shell;
+  themeCommand = "${config.programs.terminal-themes.package}/bin/theme-switch";
+  themeBinding = key: action: {
+    inherit key;
+    mods = "Control|Alt|Shift";
+    command =
+      if action == "pick" then
+        {
+          program = "${pkgs.alacritty}/bin/alacritty";
+          args = [
+            "-e"
+            themeCommand
+            action
+          ];
+        }
+      else
+        {
+          program = themeCommand;
+          args = [ action ];
+        };
+  };
   resolvedProfilesList = attrValues config.developer.resolvedProfiles;
   folderOverrides = config.developer.folderOverrides or { };
   normalizePrefix = p: if p == "/" then "/" else removeSuffix "/" p;
@@ -78,6 +98,10 @@ in
           };
           scrolling.history = 10000;
           keyboard.bindings = [
+            (themeBinding "Left" "previous")
+            (themeBinding "Right" "next")
+            (themeBinding "T" "pick")
+            (themeBinding "D" "toggle-mode")
             {
               key = "Q";
               mods = "Control";
