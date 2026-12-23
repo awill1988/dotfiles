@@ -1554,9 +1554,9 @@ def scan_repo_declarations_and_refs(
             if ext == ".nix":
                 nix_files.append((rel, txt))
             else:
-                # Exclude test fixtures and starship prompt-theme icons from counting as functional usage.
+                # Exclude test fixtures, starship prompt-theme icons, and static command catalog metadata.
                 if (
-                    rel == "home/config/starship.toml"
+                    rel in {"home/config/starship.toml", "modules/home/terminal/shell/cmds.py"}
                     or fname.startswith("test_")
                     or fname.endswith("_spec.lua")
                 ):
