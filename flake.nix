@@ -46,6 +46,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    demo = {
+      url = "github:awill1988/terminal-demos/f0bb853ce6a5514d8ce8a4cdcfae41059a52bf1c";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -468,6 +473,15 @@
         home-fonts = import ./home/fonts.nix;
         home-theme = import ./home/theme.nix;
         home-theme-upstream = inputs.theme.homeManagerModules.default;
+        home-demo =
+          { config, pkgs, ... }:
+          {
+            imports = [ inputs.demo.homeManagerModules.default ];
+            programs.terminal-demos.settings = {
+              font = config.ext.fonts.monospace_family;
+              annotation = if pkgs.stdenv.isDarwin then "local" else "manual";
+            };
+          };
         home-wsl = import ./home/wsl.nix;
 
         # AI Agents & MCP Ecosystem

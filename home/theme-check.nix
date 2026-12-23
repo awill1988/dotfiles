@@ -6,6 +6,7 @@
 }:
 let
   themeCfg = home_config.programs.theme;
+  demoCfg = home_config.programs.terminal-demos;
   themeConfig =
     pkgs.writeText "theme-config.json"
       home_config.xdg.configFile."theme/config.json".text;
@@ -31,6 +32,8 @@ assert !(home_manager_modules ? home-stylix);
 assert legacyNvimBaseVars == [ ];
 assert !(builtins.elem "theme-switch" pkgNames);
 assert builtins.elem "theme" pkgNames;
+assert builtins.elem "terminal-demos" pkgNames;
+assert demoCfg.settings.font == home_config.ext.fonts.monospace_family;
 assert (home_config.programs.fzf.colors or { }) == { };
 assert !(builtins.pathExists ./config/nvim/lua/plugins/themes.lua);
 assert builtins.all (slug: builtins.hasAttr slug themeCfg.resolvedSchemes) christmasSlugs;
@@ -39,6 +42,7 @@ pkgs.runCommand "theme-single-controller-contract"
   {
     nativeBuildInputs = [
       themeCfg.package
+      demoCfg.package
       pkgs.jq
       pkgs.bat
       pkgs.neovim-unwrapped
@@ -84,6 +88,13 @@ pkgs.runCommand "theme-single-controller-contract"
     cp "${home_config.programs.bat.themes.terminal-gingerbread-dark.src}/gingerbread-dark.tmTheme" "$XDG_CONFIG_HOME/bat/themes/$BAT_THEME.tmTheme"
     bat cache --build
     bat --list-themes --color=never | grep -q "$BAT_THEME"
+
+    demo > actions.txt
+    demo --help > help.txt
+    cmp actions.txt help.txt
+    grep -q "demo render" actions.txt
+    demo list
+    test "$(theme current)" = "gingerbread-dark"
 
     touch "$out"
   ''
