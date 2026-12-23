@@ -1,79 +1,137 @@
-# Profile configuration
+# Directory-driven profiles
 
-Edit [`userinfo.nix`](../userinfo.nix) to configure a machine or identity.
-Keep passwords, tokens, and private keys in the configured credential stores.
-The file declares identity and routing policy; it does not provision accounts.
+Choose the [machine target](../README.md#platform-activation--permissions)
+at installation. After activation, the physical working directory selects
+the profile. A new shell in an unmapped directory starts with the host
+default even when the parent shell exported another identity.
 
-## Fields
+## Configure a machine
 
-| Field | Purpose |
+Edit [`userinfo.nix`](../userinfo.nix). A host's `availableProfiles` selects
+the installed identities. Its `primaryProfile` must be one of them. The work
+Mac has a separate Home Manager package selection in
+[`home/work-mac.nix`](../home/work-mac.nix). Adding a host also requires a
+flake output.
+
+| Setting | Use |
 | --- | --- |
-| `baseline` | Shared identity, environment, and tool defaults |
-| `profiles.<name>` | Profile identity, directory prefixes, tool settings, and optional parent profile |
-| `hosts.<target>` | OS username, home directory, platform, primary profile, and profile overrides |
-| `folderOverrides.<path>` | Directory-specific configuration and optional inherited profile |
+| `baseline` | Shared defaults on personal machines. The work Mac shares only the full name. |
+| `profiles.<id>` | Identity, `pathPrefixes`, agent and service settings, optional parent |
+| `hosts.<target>.profileOverrides` | Changes specific to that machine |
+| `folderOverrides.<path>` | More specific rule, with optional `inherits` selecting the profile |
+| `env`, `sessionEnv` | Profile-scoped variables. Keep secret values outside Nix. |
 
-Update existing records rather than copying an entire example configuration.
-For example, a profile can override its email and routing prefixes:
+For example, add another directory to the existing business profile's
+`pathPrefixes`. Keep existing roots in the list. To specialize a subtree
+instead, add an entry like this inside `folderOverrides`.
 
 ```nix
-profiles.personal = {
-  identity.email = "you@example.com";
-  pathPrefixes = [ "~/projects/personal" ];
+"~/projects/arro/security-audit" = {
+  inherits = "work";
+  aws.profile = "arro-audit-role";
+  env.SECURITY_AUDIT_ACTIVE = "1";
 };
 ```
 
-For a different machine, update the corresponding host's `username`,
-`homeDirectory`, and `system`. The flake selects named hosts explicitly;
-adding a host record alone does not create a flake output. Also review the
-host's system configuration and package inventory before activating it.
+Use physical directory names and keep worktrees inside the corresponding
+root. Use `pwd -P` to check a symlink target. Build and activate the updated
+target, then open a new shell. Existing long-running processes keep the
+environment they started with.
 
-## Resolution
+## How a directory selects a profile
 
-Profile values merge baseline defaults, optional inherited profiles, the chosen
-profile, and host-specific overrides. The router matches folder overrides and
-profile directory prefixes by longest prefix, then applies directory-specific
-values. Its result controls identity, selected clients, settings directories,
-and configured environment variables.
+The router rejects roots reserved for excluded identities. It chooses the
+longest matching folder override first. Without an explicit `inherits` there,
+the longest matching profile root supplies the identity, falling back to the
+machine default. A root matches itself and its descendants. For example,
+`~/projects/arro-other` falls outside `~/projects/arro`.
 
 ```mermaid
 flowchart LR
-  baseline[Baseline] --> parent[Optional parent profiles]
-  parent --> profile[Selected profile]
-  profile --> host[Host profile overrides]
-  host --> folder[Directory overrides]
+  Host[Host allowlist and default] --> Router
+  Baseline[Baseline] --> Parent[Optional parent]
+  Parent --> Profile[Profile]
+  Profile --> Overrides[Host profile overrides]
+  Overrides --> Router
+  Folder[Folder overrides] --> Router
+  Router[profile-router] --> Shell[Managed shell variables]
+  Router --> Child[Routed child process]
 ```
 
-Routing and tool invocation are separate from declaring a profile:
+Zsh uses a directory-change hook. Bash wraps `cd`, `pushd` and `popd`.
+Both check for stale state at the prompt. Scripts can run
+`profile-router command args...` from the intended directory. This also
+works without interactive startup files.
 
 ```mermaid
 sequenceDiagram
   participant Shell
   participant Router as profile-router
-  participant Config as Resolved configuration
-  participant Tool as Configured tool wrapper
-  Shell->>Router: current directory and environment defaults
-  Router->>Config: select matching profile and directory overrides
-  Config-->>Router: identity, client, paths, and environment
-  Router-->>Shell: routed environment
-  Shell->>Tool: invoke under selected profile
+  participant Tool
+  Shell->>Router: start shell or change directory
+  Router->>Router: resolve physical working directory
+  Router-->>Shell: managed names and values
+  Shell->>Tool: run with active environment
+  Shell->>Router: profile-router command
+  Router->>Tool: resolve again and execute
 ```
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Declared: edit userinfo.nix
-  Declared --> Evaluated: evaluate and build target
-  Evaluated --> Installed: activate reviewed generation
-  Installed --> Selected: directory match or explicit profile selection
-  Selected --> Installed: change directory or selection
-  Installed --> Declared: change configuration
+  [*] --> Resolve
+  Resolve --> Default: no matching rule
+  Resolve --> Mapped: installed profile
+  Resolve --> Refused: excluded root
+  Default --> Resolve: change directory
+  Mapped --> Resolve: change directory
+  Refused --> Resolve: leave excluded root
 ```
 
-`direnv` configuration can use `use_profile <name>` for explicit project
-selection. Verify the routed Git identity, client configuration directory,
-`AWS_PROFILE`, and `AWS_REGION` before accessing a profile's services. A routing
-change does not grant access to another account or permit substituting clients.
+## Local settings and verification
 
-Run `nix flake check` and build the affected target after editing. Use the
-[platform activation procedure](../README.md#platform-activation--permissions)
-to install the reviewed generation.
+The [XDG conventions](https://specifications.freedesktop.org/basedir/latest/)
+separate configuration, cache and state. Profile selection is defined here.
+The generated hook lives at `~/.config/profile-router/activate.sh` with the
+default configuration path. A trusted
+`$XDG_CONFIG_HOME/profiles/<id>/local.env` (default base `~/.config`) runs
+as shell code inside the resolver. Keep it private. It can override service
+settings after a Drive binding. Folder settings apply last. The shell imports
+only managed names. Extra local variables stay in routed child commands.
+
+- `profile-router --explain` prints host, physical path, rule and profile.
+- `profile-router --list-profiles` lists installed IDs.
+- `profile-router --show-profile` prints the selected ID for scripts.
+- `profile-router --show-env` shows selected service and client settings.
+  Check the output for private paths and account names before sharing.
+- `profile-router --doctor` checks the selected AWS config path when set.
+  Verify credentials separately.
+- In a trusted direnv file, `use_profile work` succeeds only in a work
+  directory. A conflicting request fails. An inherited `DEVELOPER_PROFILE`
+  cannot choose a profile.
+
+## One-way access
+
+The router prevents accidental selection. Processes under a single OS
+login can still read that user's files, invoke tools directly and reuse
+inherited credentials. Changing directories cannot revoke an existing
+process's access. The following isolation design is optional and requires
+separate provisioning.
+
+1. Use distinct standard OS accounts or isolated VMs for restricted
+   workloads. Keep separate home directories, keychains, SSH and agent
+   sockets, cloud credentials and shell history. Keep administrative access
+   outside the restricted accounts.
+2. Designate a trusted reader explicitly. Give it read-only permission on
+   a dedicated export folder from each approved source. Grant no reverse
+   access. Keep work data out unless organizational policy allows sharing.
+   Treat exports as untrusted data and avoid executing scripts from them.
+3. On macOS, use [per-user folder permissions](https://support.apple.com/guide/mac-help/change-permissions-for-files-folders-or-disks-mchlp1203/mac).
+   In Debian, keep exports on the Linux filesystem and apply per-user ACLs.
+   [Windows-mounted files](https://learn.microsoft.com/en-us/windows/wsl/file-permissions)
+   also depend on the Windows login. For stronger isolation use separate
+   Windows accounts or VMs and review [automount and interoperability](https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
+   This repository's WSL setup enables Windows interoperability.
+4. Test with harmless fixtures under each actual account. Confirm the reader
+   can open the export, cannot write it and cannot access private files.
+   Verify the restricted user cannot read the reader's home or another
+   profile's exports. Repeat from a child process and through a symlink.

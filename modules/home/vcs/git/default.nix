@@ -9,15 +9,7 @@ let
   cfg = config.modules.vcs.git;
   resolvedProfiles = config.developer.resolvedProfiles;
   resolvedProfilesList = attrValues resolvedProfiles;
-  primaries = filter (p: p.isPrimary) resolvedProfilesList;
-  primaryProfile =
-    if primaries != [ ] then
-      head primaries
-    else if resolvedProfilesList != [ ] then
-      head resolvedProfilesList
-    else
-      null;
-
+  primaryProfile = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
   enableSigning =
     primaryProfile != null
     && !builtins.isNull primaryProfile.identity.signingKey

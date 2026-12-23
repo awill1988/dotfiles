@@ -72,14 +72,7 @@ let
   home_dir = config.home.homeDirectory;
   expand_home = path: if lib.hasPrefix "~/" path then home_dir + lib.removePrefix "~" path else path;
   profiles = lib.attrValues (config.developer.resolvedProfiles or { });
-  primary_profiles = lib.filter (profile: profile.isPrimary) profiles;
-  primary =
-    if primary_profiles != [ ] then
-      builtins.head primary_profiles
-    else if profiles != [ ] then
-      builtins.head profiles
-    else
-      null;
+  primary = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
   eligible =
     client: profile:
     config.programs.${client}.enable && (profile == null || profile.agents.${client}.enable);

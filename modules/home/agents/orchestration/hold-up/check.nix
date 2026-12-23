@@ -4,7 +4,6 @@ let
   module = import ./default.nix { inherit hold_up_src; };
   profile = name: directory: {
     inherit name;
-    isPrimary = name == "personal";
     agents = lib.genAttrs [ "claude" "codex" ] (_: {
       enable = true;
       configDir = directory;
@@ -49,6 +48,7 @@ let
               type = lib.types.attrs;
               default = { };
             };
+            developer.defaultProfile = lib.mkOption { default = "personal"; };
             developer.resolvedProfiles = lib.mkOption {
               default = {
                 personal = profile "personal" null;

@@ -7,46 +7,7 @@
 with lib;
 let
   cfg = config.modules.terminal.shell;
-  resolvedProfilesList = attrValues config.developer.resolvedProfiles;
-  folderOverrides = config.developer.folderOverrides or { };
-  normalizePrefix = p: if p == "/" then "/" else removeSuffix "/" p;
-  prefixLen = p: builtins.stringLength (normalizePrefix p);
-  # Sort ascending by normalized path length so more specific paths override parent paths in sequential checks
-  sortedProfileAwsScopes =
-    builtins.sort
-      (
-        a: b:
-        let
-          la = prefixLen a.prefix;
-          lb = prefixLen b.prefix;
-        in
-        if la != lb then la < lb else a.prefix < b.prefix
-      )
-      (
-        concatMap (
-          p:
-          map (prefix: {
-            inherit prefix;
-            profile = p;
-          }) p.pathPrefixes
-        ) resolvedProfilesList
-      );
-  sortedFolderAwsOverrides = builtins.sort (
-    a: b:
-    let
-      la = prefixLen a;
-      lb = prefixLen b;
-    in
-    if la != lb then la < lb else a < b
-  ) (attrNames folderOverrides);
-  primaries = filter (p: p.isPrimary) resolvedProfilesList;
-  primaryProfile =
-    if primaries != [ ] then
-      head primaries
-    else if resolvedProfilesList != [ ] then
-      head resolvedProfilesList
-    else
-      null;
+  primaryProfile = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
   font_family = config.ext.fonts.monospace_family;
 
   path-commands = pkgs.writeShellApplication {
@@ -128,7 +89,7 @@ in
       };
 
       bash = {
-        enable = false;
+        enable = true;
         enableCompletion = true;
         bashrcExtra = ''
           __path_commands_dump_bash() {
@@ -236,113 +197,6 @@ in
           }
           autoload -Uz add-zsh-hook
           add-zsh-hook precmd _check_active_theme
-
-          _sync_aws_profile_for_cwd() {
-            local cwd="''${PWD:A}"
-            local target_scope="${if primaryProfile != null then primaryProfile.name else "personal"}"
-            local target_config="${config.xdg.configHome}/aws/config"
-            local target_profile="${
-              if primaryProfile != null && primaryProfile.aws.profile != null then
-                primaryProfile.aws.profile
-              else
-                ""
-            }"
-            local target_region="${
-              if primaryProfile != null && primaryProfile.aws.region != null then
-                primaryProfile.aws.region
-              else
-                ""
-            }"
-
-            ${concatMapStringsSep "\n" (
-              entry:
-              let
-                p = entry.profile;
-                normPrefix = normalizePrefix entry.prefix;
-                expanded = builtins.replaceStrings [ "~" ] [ "$HOME" ] normPrefix;
-              in
-              ''
-                if [[ "$cwd" == "${expanded}" || "$cwd" == "${expanded}"/* ]]; then
-                  target_scope="${p.name}"
-                  ${optionalString (p.aws.configFile != null) ''
-                    target_config="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.aws.configFile}"
-                  ''}
-                  ${optionalString (p.aws.profile != null) ''
-                    target_profile="${p.aws.profile}"
-                  ''}
-                  ${optionalString (p.aws.region != null) ''
-                    target_region="${p.aws.region}"
-                  ''}
-                fi
-              ''
-            ) sortedProfileAwsScopes}
-
-            ${concatMapStringsSep "\n" (
-              overridePath:
-              let
-                fo = folderOverrides.${overridePath};
-                inherited =
-                  if fo.inherits != null && hasAttr fo.inherits config.developer.resolvedProfiles then
-                    config.developer.resolvedProfiles.${fo.inherits}
-                  else
-                    null;
-                normPath = normalizePrefix overridePath;
-                expanded = builtins.replaceStrings [ "~" ] [ "$HOME" ] normPath;
-                effConfig =
-                  if fo.aws.configFile != null then
-                    fo.aws.configFile
-                  else if inherited != null then
-                    inherited.aws.configFile
-                  else
-                    null;
-                effProfile =
-                  if fo.aws.profile != null then
-                    fo.aws.profile
-                  else if inherited != null then
-                    inherited.aws.profile
-                  else
-                    null;
-                effRegion =
-                  if fo.aws.region != null then
-                    fo.aws.region
-                  else if inherited != null then
-                    inherited.aws.region
-                  else
-                    null;
-              in
-              ''
-                if [[ "$cwd" == "${expanded}" || "$cwd" == "${expanded}"/* ]]; then
-                  target_scope="folder:${overridePath}"
-                  ${optionalString (effConfig != null) ''
-                    target_config="${builtins.replaceStrings [ "~" ] [ "$HOME" ] effConfig}"
-                  ''}
-                  ${optionalString (effProfile != null) ''
-                    target_profile="${effProfile}"
-                  ''}
-                  ${optionalString (effRegion != null) ''
-                    target_region="${effRegion}"
-                  ''}
-                fi
-              ''
-            ) sortedFolderAwsOverrides}
-
-            export AWS_CONFIG_FILE="$target_config"
-            if [[ "''${_ACTIVE_AWS_SCOPE:-}" != "$target_scope" ]]; then
-              _ACTIVE_AWS_SCOPE="$target_scope"
-              if [[ -n "$target_profile" ]]; then
-                export AWS_PROFILE="$target_profile"
-              else
-                unset AWS_PROFILE
-              fi
-              if [[ -n "$target_region" ]]; then
-                export AWS_REGION="$target_region"
-              else
-                unset AWS_REGION
-              fi
-            fi
-          }
-          add-zsh-hook chpwd _sync_aws_profile_for_cwd
-          _sync_aws_profile_for_cwd
 
           if [ -t 0 ] && command -v ${pkgs.pass}/bin/pass >/dev/null 2>&1; then
             if [ -n "''${PASSWORD_STORE_DIR:-}" ] && [ ! -f "''${PASSWORD_STORE_DIR}/.gpg-id" ] && [ -n "''${KEY_ID:-}" ]; then

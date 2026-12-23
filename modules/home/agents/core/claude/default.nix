@@ -117,7 +117,12 @@ let
       coreutils
     ];
     text = ''
-      export DEVELOPER_PROFILE="work"
+      ${lib.optionalString (config.developer.profileRouter != null) ''
+        if [[ "$(${config.developer.profileRouter}/bin/profile-router --show-profile)" != work ]]; then
+          echo "claude-secondary requires a work directory" >&2
+          exit 1
+        fi
+      ''}
       export AGENT_MUX_NAME="claude-secondary"
       export CLAUDE_CONFIG_DIR="${config.xdg.configHome}/claude-secondary"
       export ARRO_ENGINEERING_PATH="$HOME/projects/arro/arro-engineering"

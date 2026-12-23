@@ -4,7 +4,6 @@ let
   module = import ./default.nix { inherit whip_it_src; };
   profile = name: directory: {
     inherit name;
-    isPrimary = name == "personal";
     agents = {
       claude = {
         enable = true;
@@ -47,6 +46,7 @@ let
             };
             xdg.configHome = lib.mkOption { default = "/home/example/.config"; };
             xdg.cacheHome = lib.mkOption { default = "/home/example/.cache"; };
+            developer.defaultProfile = lib.mkOption { default = "personal"; };
             developer.resolvedProfiles = lib.mkOption {
               default = {
                 personal = profile "personal" null;

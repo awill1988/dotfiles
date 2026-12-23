@@ -6,6 +6,7 @@ let
     config = {
       modules.vcs.git.enable = true;
       xdg.configHome = "/tmp/xdg-config";
+      developer.defaultProfile = "personal";
       developer.resolvedProfiles = { };
     };
   };

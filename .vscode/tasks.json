@@ -15,6 +15,20 @@
       }
     },
     {
+      "label": "Build: work Mac",
+      "type": "shell",
+      "command": "nix build .#homeConfigurations.macbook-work.activationPackage --out-link result-work",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: work Mac profiles",
+      "type": "shell",
+      "command": "nix build --no-link .#checks.aarch64-darwin.work-profiles",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
       "label": "Build: macOS",
       "type": "shell",
       "command": "nix build .#darwinConfigurations.macbook-personal.system",

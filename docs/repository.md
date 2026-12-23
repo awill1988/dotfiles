@@ -38,8 +38,8 @@ planned work; these components remain local until their replacements are reviewe
 Tracked root text files use regular non-executable permissions. Instruction
 symlinks retain their Git symlink mode. Asset removal does not rewrite Git history.
 
-The flake has active outputs for `macbook-personal`, `bootstrap-arm`, and
-`wsl-debian-personal`. Dormant NixOS scaffolding is an audit follow-up, not a
+The flake has active outputs for `macbook-personal`, `bootstrap-arm`,
+`macbook-work` and `wsl-debian-personal`. Dormant NixOS scaffolding is an audit follow-up, not a
 supported NixOS target. The README describes the active platforms only.
 
 ## Destination boundaries

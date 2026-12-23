@@ -1,5 +1,8 @@
 # macOS policy
 
+The [work Mac](../README.md#work-macbook) runs standalone Home Manager.
+The system policy and recovery commands below apply to personal Macs only.
+
 `macbook-personal` applies the Darwin policy through
 `system/darwin/system.nix:6`. Bootstrap configures Nix and shells without applying
 desktop preferences. Neither target grants macOS administrators Nix daemon
