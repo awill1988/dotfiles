@@ -193,6 +193,22 @@ inputs. `nix fmt` applies formatting. Editor tasks live in
 engineering instructions. This repository owns installation, identity routing
 and permissions. See [updates and recovery](docs/shared-instructions.md).
 
+## Terminal demos
+
+On a personal Mac or Debian WSL, run `demo` to see actions and examples.
+Use `theme pick` to change colors. The next scripted render uses that palette.
+
+```sh
+demo render
+demo list
+```
+
+The sample needs Chrome or Chromium on macOS. For your own script, run
+`demo render walkthrough.tape`. Only run trusted tapes. For live recording,
+[configure OBS](https://github.com/awill1988/terminal-demos#live-capture)
+and run `demo live`. Clips stay under `~/.local/share/terminal-demos/clips`
+unless you override `XDG_DATA_HOME`. Review them before sharing.
+
 ## Reference
 
 - [Repository layout and roadmap](docs/repository.md) and [research](docs/research/)
