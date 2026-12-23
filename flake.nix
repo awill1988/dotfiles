@@ -334,6 +334,14 @@
           git-signing = import ./modules/home/vcs/git/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
           };
+          shell-commands = import ./modules/home/terminal/shell/check.nix {
+            pkgs = import inputs.nixpkgs { inherit system; };
+            home_config =
+              if system == "aarch64-darwin" then
+                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+              else
+                self.homeConfigurations.wsl-debian-personal.config;
+          };
           agent-prompts = import ./modules/home/agents/orchestration/agent-prompts/check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
             prompts_src = inputs.prompts;

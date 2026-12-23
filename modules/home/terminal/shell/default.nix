@@ -48,6 +48,18 @@ let
     else
       null;
   font_family = config.ext.fonts.monospace_family;
+
+  path-commands = pkgs.writeShellApplication {
+    name = "path-commands";
+    runtimeInputs = with pkgs; [
+      python3
+      less
+      fzf
+    ];
+    text = ''
+      exec python3 "${./cmds.py}" "$@"
+    '';
+  };
 in
 {
   options.modules.terminal.shell = {
@@ -118,7 +130,26 @@ in
       bash = {
         enable = false;
         enableCompletion = true;
-        bashrcExtra = "";
+        bashrcExtra = ''
+          __path_commands_dump_bash() {
+            local line rest name val
+            while IFS= read -r line; do
+              rest="''${line#alias }"
+              name="''${rest%%=*}"
+              val="''${rest#*=}"
+              val="''${val#\'}"
+              val="''${val%\'}"
+              printf 'alias\0%s\0alias\0%s\0' "$name" "$val"
+            done < <(alias -p 2>/dev/null || true)
+            while IFS= read -r line; do
+              name="''${line##* }"
+              [ -n "$name" ] && printf 'function\0%s\0\0\0' "$name"
+            done < <(declare -F 2>/dev/null || true)
+          }
+          __path_commands_interactive() {
+            path-commands --shell-state <(__path_commands_dump_bash) "$@"
+          }
+        '';
       };
 
       zsh = {
@@ -446,9 +477,15 @@ in
               echo "$branches" | xargs git branch -D
             fi
           }
+
+          ${builtins.readFile ./shell-helpers.zsh}
         '';
       };
     };
+
+    home.packages = [
+      path-commands
+    ];
 
     home.sessionVariables = {
       XDG_CONFIG_HOME = config.xdg.configHome;
@@ -494,6 +531,8 @@ in
     };
 
     home.shellAliases = {
+      cmds = "__path_commands_interactive";
+      commands = "__path_commands_interactive";
       arro-prs = "arro-prs";
       aprs = "arro-prs";
       terraform = "tofu";
