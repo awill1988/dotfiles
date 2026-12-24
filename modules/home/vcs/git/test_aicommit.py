@@ -245,8 +245,8 @@ sys.stdout.write(reply + "\\n")
         self.assertEqual(subject, "feat(git): add headless helper")
 
     def test_work_profile_routes_to_claude_secondary(self):
-        (self.repo / "arro.txt").write_text("corporate change\n")
-        self.git("add", "arro.txt")
+        (self.repo / "work.txt").write_text("corporate change\n")
+        self.git("add", "work.txt")
         result = self.git(
             "aicommit",
             env_overrides={

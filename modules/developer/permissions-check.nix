@@ -23,22 +23,22 @@ let
           extraAllow = [ "galileo-connect *" ];
           allowedEnvPrefixes = permsLib.defaultPermissions.commands.allowedEnvPrefixes // {
             aws = [
-              "AWS_PROFILE=arro-staging"
-              "AWS_PROFILE=arro-production"
-              "AWS_PROFILE=arro-staging AWS_REGION=us-west-2"
+              "AWS_PROFILE=work-staging"
+              "AWS_PROFILE=work-production"
+              "AWS_PROFILE=work-staging AWS_REGION=us-west-2"
             ];
             tofu = [
-              "AWS_PROFILE=arro-staging"
-              "AWS_PROFILE=arro-staging AWS_REGION=us-west-2"
+              "AWS_PROFILE=work-staging"
+              "AWS_PROFILE=work-staging AWS_REGION=us-west-2"
             ];
-            galileo-connect = [ "AWS_PROFILE=arro-staging" ];
+            galileo-connect = [ "AWS_PROFILE=work-staging" ];
           };
         };
         mcp = {
           extraAllow = [ "linear/*" ];
         };
         filesystem = {
-          additionalDirectories = [ "~/.config/arro" ];
+          additionalDirectories = [ "~/.config/work" ];
         };
       }
     )
@@ -129,7 +129,7 @@ let
         "tofu apply",
         "tofu -chdir=infra destroy",
         "aws ec2 terminate-instances --instance-ids i-123",
-        "aws --profile arro-staging iam delete-role --role-name foo",
+        "aws --profile work-staging iam delete-role --role-name foo",
         "aws s3 rb s3://my-bucket",
         "gh repo delete awill1988/demo",
         "docker system prune -af",
@@ -168,11 +168,11 @@ let
     ):
         assert expected in claude["allow"], f"Claude allow missing {expected}"
 
-    assert claude_work.get("additionalDirectories") == ["~/.config/arro"]
+    assert claude_work.get("additionalDirectories") == ["~/.config/work"]
     assert "mcp__linear__*" in claude_work["allow"]
     assert "mcp__contextforge__*" in claude_work["allow"]
-    assert "Bash(AWS_PROFILE=arro-staging aws *)" in claude_work["allow"]
-    assert "Bash(AWS_PROFILE=arro-staging galileo-connect *)" in claude_work["allow"]
+    assert "Bash(AWS_PROFILE=work-staging aws *)" in claude_work["allow"]
+    assert "Bash(AWS_PROFILE=work-staging galileo-connect *)" in claude_work["allow"]
 
     # Validate Claude Code v2.1.353 startup warning invariants across allow/ask/deny
     env_assign_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -264,11 +264,11 @@ let
     assert claude_bash_eval("cat ~/.ssh/id_ed25519") == "deny"
 
     # Work profile exact env prefixes approve intended commands while rejecting command injection
-    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu plan", claude_work) == "allow"
-    assert claude_bash_eval("AWS_PROFILE=arro-staging AWS_REGION=us-west-2 tofu apply", claude_work) == "ask"
-    assert claude_bash_eval("AWS_PROFILE=arro-production aws ec2 terminate-instances --instance-ids i-1", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=work-staging AWS_REGION=us-west-2 tofu plan", claude_work) == "allow"
+    assert claude_bash_eval("AWS_PROFILE=work-staging AWS_REGION=us-west-2 tofu apply", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=work-production aws ec2 terminate-instances --instance-ids i-1", claude_work) == "ask"
     assert claude_bash_eval("AWS_PROFILE=unlisted-profile aws sts get-caller-identity", claude_work) == "ask"
-    assert claude_bash_eval("AWS_PROFILE=arro-staging sh -c evil aws", claude_work) == "ask"
+    assert claude_bash_eval("AWS_PROFILE=work-staging sh -c evil aws", claude_work) == "ask"
 
     # 3. Codex Starlark syntax, deduplication & simulated engine (forbidden > prompt > allow)
     tree = ast.parse(codex_text)

@@ -278,7 +278,7 @@ class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            proj_tracked = home / "projects" / "arro" / "svc" / ".claude" / "settings.json"
+            proj_tracked = home / "projects" / "work" / "svc" / ".claude" / "settings.json"
             proj_tracked.parent.mkdir(parents=True)
             proj_tracked.write_text(
                 json.dumps(
@@ -294,7 +294,7 @@ class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            proj_local = home / "projects" / "arro" / "svc" / ".claude" / "settings.local.json"
+            proj_local = home / "projects" / "work" / "svc" / ".claude" / "settings.local.json"
             proj_local.write_text(
                 json.dumps(
                     {
@@ -314,7 +314,8 @@ class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            audit = fa.audit_all_claude_settings(home)
+            profile_perms = json.loads(global_cfg.read_text(encoding="utf-8"))["permissions"]
+            audit = fa.audit_all_claude_settings(home, profile_perms_override=profile_perms)
             self.assertGreaterEqual(audit["by_kind"].get("env_wildcard_value", 0), 1)
             self.assertGreaterEqual(audit["by_kind"].get("mid_command_wildcard", 0), 1)
             self.assertGreaterEqual(audit["by_kind"].get("legacy_colon_star", 0), 1)
@@ -328,7 +329,9 @@ class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
             self.assertNotIn("topsecret", serialized)
 
             # Dry-run does not mutate settings.local.json
-            dry = fa.sanitize_claude_local_settings(home, apply=False)
+            dry = fa.sanitize_claude_local_settings(
+                home, profile_perms_override=profile_perms, apply=False
+            )
             self.assertFalse(dry["applied"])
             self.assertEqual(dry["total_rules_removed"], 6)
             self.assertEqual(
@@ -338,7 +341,9 @@ class TestClaudeSettingsAuditAndSanitizer(unittest.TestCase):
 
             # Apply backs up original file with 0600 mode and leaves only clean non-redundant rules
             backup_dir = home / "backups"
-            applied = fa.sanitize_claude_local_settings(home, apply=True, backup_root=backup_dir)
+            applied = fa.sanitize_claude_local_settings(
+                home, profile_perms_override=profile_perms, apply=True, backup_root=backup_dir
+            )
             self.assertTrue(applied["applied"])
             self.assertEqual(applied["files_modified"], 1)
             cleaned = json.loads(proj_local.read_text(encoding="utf-8"))

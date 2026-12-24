@@ -45,21 +45,21 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
         return path
 
     def test_client_precedence_and_strict_domain_isolation(self):
-        arro_src = self._write_src_client("arro-cid", "arro-sec", "arro-finance-001")
+        work_src = self._write_src_client("work-cid", "work-sec", "work-project-001")
         pers_dom_src = self._write_src_client("dom-cid", "dom-sec", "williams-dom-proj")
         pers_exact_src = self._write_src_client("exact-cid", "exact-sec", "williams-exact-proj")
 
-        self.assertEqual(self.bridge.cmd_client(["@arrofinance.com", arro_src]), 0)
-        dest = os.path.join(self.tmp.name, "clients", "@arrofinance.com.json")
+        self.assertEqual(self.bridge.cmd_client(["@work.example", work_src]), 0)
+        dest = os.path.join(self.tmp.name, "clients", "@work.example.json")
         mode = stat.S_IMODE(os.stat(dest).st_mode)
         self.assertEqual(mode, 0o600)
 
-        # Unconfigured domain must fail rather than leaking @arrofinance.com's client
+        # Unconfigured domain must fail rather than leaking @work.example's client
         with self.assertRaisesRegex(RuntimeError, r"no oauth client for founder@yourmood\.ai"):
             self.bridge.load_client("founder@yourmood.ai")
 
         # Domain match works
-        self.assertEqual(self.bridge.load_client("adam@arrofinance.com")["project_id"], "arro-finance-001")
+        self.assertEqual(self.bridge.load_client("adam@work.example")["project_id"], "work-project-001")
 
         # Exact email overrides @domain, which overrides legacy client.json
         legacy_path = os.path.join(self.tmp.name, "client.json")
@@ -73,14 +73,14 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
         self.assertEqual(self.bridge.load_client("adam@williams.engineer")["project_id"], "williams-exact-proj")
 
     def test_dispatch_single_rpc_isolates_project_header_and_refresh_client(self):
-        arro_src = self._write_src_client("arro-cid", "arro-sec", "arro-finance-001")
+        work_src = self._write_src_client("work-cid", "work-sec", "work-project-001")
         pers_src = self._write_src_client("pers-cid", "pers-sec", "williams-personal-001")
-        self.bridge.cmd_client(["@arrofinance.com", arro_src])
+        self.bridge.cmd_client(["@work.example", work_src])
         self.bridge.cmd_client(["@williams.engineer", pers_src])
 
         self.bridge.save_tokens(
-            "adam@arrofinance.com",
-            {"access_token": "tok-arro", "refresh_token": "rt-arro", "expires_in": 3600},
+            "adam@work.example",
+            {"access_token": "tok-work", "refresh_token": "rt-work", "expires_in": 3600},
         )
         self.bridge.save_tokens(
             "adam@williams.engineer",
@@ -103,7 +103,7 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
         ):
             r1 = self.bridge.dispatch_single_rpc(
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                "adam@arrofinance.com",
+                "adam@work.example",
                 "sid-1",
             )
             r2 = self.bridge.dispatch_single_rpc(
@@ -114,8 +114,8 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
 
         self.assertIn("result", r1)
         self.assertIn("result", r2)
-        self.assertEqual(captured_contexts[0][0]["project_id"], "arro-finance-001")
-        self.assertEqual(captured_contexts[0][0]["access_token"], "tok-arro")
+        self.assertEqual(captured_contexts[0][0]["project_id"], "work-project-001")
+        self.assertEqual(captured_contexts[0][0]["access_token"], "tok-work")
         self.assertEqual(captured_contexts[1][0]["project_id"], "williams-personal-001")
         self.assertEqual(captured_contexts[1][0]["access_token"], "tok-pers-refreshed")
 
@@ -130,9 +130,9 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
         ), mock.patch.object(
             self.bridge,
             "fetch_userinfo",
-            return_value={"email": "wrong@arrofinance.com"},
+            return_value={"email": "wrong@work.example"},
         ):
-            with self.assertRaisesRegex(RuntimeError, r"authenticated as wrong@arrofinance\.com, expected adam@williams\.engineer"):
+            with self.assertRaisesRegex(RuntimeError, r"authenticated as wrong@work\.example, expected adam@williams\.engineer"):
                 self.bridge.cmd_login(["adam@williams.engineer"])
 
     def test_runtime_profile_binding_permissions_and_precedence(self):
@@ -140,7 +140,7 @@ class DriveMcpClientIsolationTests(unittest.TestCase):
             "user@example.org",
             {"access_token": "tok-user", "refresh_token": "rt-user", "expires_in": 3600},
         )
-        self.bridge.write_active("adam@arrofinance.com")
+        self.bridge.write_active("adam@work.example")
 
         self.assertEqual(self.bridge.cmd_bind(["personal", "user@example.org"]), 0)
         bpath = os.path.join(self.tmp.name, "profiles", "personal")

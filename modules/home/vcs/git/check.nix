@@ -26,8 +26,11 @@ let
 in
 assert content.programs.git.settings.alias.aicommit == "!git-aicommit";
 assert content.programs.git.settings.alias.shamend == "!git-shamend";
-assert !(content.programs.git.settings.alias ? ccommit);
-assert !(content.programs.git.settings.alias ? arro-prs);
+assert
+  builtins.attrNames content.programs.git.settings.alias == [
+    "aicommit"
+    "shamend"
+  ];
 assert !((content.home.shellAliases or { }) ? aicommit);
 pkgs.runCommand "git-signing-contracts"
   {
