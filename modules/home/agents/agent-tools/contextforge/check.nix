@@ -9,12 +9,22 @@ let
 in
 pkgs.runCommand "contextforge-contracts"
   {
-    nativeBuildInputs = [ pkgs.python3 ];
+    nativeBuildInputs = [
+      pkgs.python3
+      pkgs.bash
+      pkgs.jq
+    ];
     CONTEXTFORGE_GATEWAY_ENV = "${gatewayEnv}";
     CONTEXTFORGE_IS_DARWIN = isDarwin;
+    CONTEXTFORGE_SERVERS_CONFIG = "${home_config.xdg.configFile."contextforge/mcp-servers.toml".source
+    }";
+    SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
   }
   ''
     python3 ${./.}/test_gateway_helpers.py -v
+
+    "${gateway_venv}/bin/python" ${./.}/test_profile_access.py -v
+    "${gateway_venv}/bin/python" ${./.}/test_profile_runtime.py -v
 
     # Verify vendored plugins import cleanly inside the uv2nix gateway virtualenv
     # and that every key in gateway.env is recognized by mcpgateway.config.Settings

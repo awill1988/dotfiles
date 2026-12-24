@@ -8,19 +8,6 @@ with lib;
 let
   cfg = config.modules.agents.agent-tools;
 
-  # snowflake mcp service config (enables query_manager for sql execution)
-  # alter: true allows ALTER SESSION; command: true allows EXPLAIN; describe/show allow schema inspection
-  snowflake_mcp_config = pkgs.writeText "snowflake-mcp-config.yaml" ''
-    sql_statement_permissions:
-      - select: true
-      - describe: true
-      - show: true
-      - command: true
-      - alter: true
-    other_services:
-      query_manager: true
-  '';
-
   harness2_pkg =
     if (config.programs.agent-mux.enable or false) then
       pkgs.writeShellApplication {
@@ -74,11 +61,6 @@ in
       blenderAddonVersions = [ ];
     };
     programs.drive-mcp.enable = true;
-
-    xdg.configFile."mcp/snowflake-mcp-config.yaml" = {
-      source = snowflake_mcp_config;
-      force = true;
-    };
 
     home.packages =
       (optional cfg.enableDrawioMcp pkgs.drawio-mcp)

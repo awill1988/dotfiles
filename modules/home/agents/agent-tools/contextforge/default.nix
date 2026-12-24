@@ -15,6 +15,19 @@ let
 
   db_path = "${data_dir}/gateway.db";
 
+  # snowflake mcp service config (enables query_manager for sql execution)
+  # alter: true allows ALTER SESSION; command: true allows EXPLAIN; describe/show allow schema inspection
+  snowflake_mcp_config = pkgs.writeText "snowflake-mcp-config.yaml" ''
+    sql_statement_permissions:
+      - select: true
+      - describe: true
+      - show: true
+      - command: true
+      - alter: true
+    other_services:
+      query_manager: true
+  '';
+
   # nix-built gateway and stdio client bridge
   # (all C extensions pre-compiled at build time — no runtime uvx compilation)
   gateway_venv = pkgs.contextforge-gateway-env;
@@ -222,10 +235,6 @@ let
     builtins.readFile ./scripts/sync-parse-toml.py
   );
 
-  sync_filter_tools_py = pkgs.writeText "sync-filter-tools.py" (
-    builtins.readFile ./scripts/sync-filter-tools.py
-  );
-
   postgres_mcp_py = pkgs.writeText "postgres-mcp.py" (builtins.readFile ./scripts/postgres_mcp.py);
   postgres_mcp_python = pkgs.python3.withPackages (ps: [
     ps.mcp
@@ -342,6 +351,15 @@ let
     executable = true;
   };
 
+  headers_proxy = pkgs.writeShellScriptBin "contextforge-headers-proxy" ''
+    export PATH="${lib.makeBinPath [ pkgs.ava-mcp ]}:$PATH"
+    exec ${gateway_venv}/bin/python ${./scripts/headers_proxy.py} "$@"
+  '';
+
+  profile_names = pkgs.writeText "contextforge-profiles.json" (
+    builtins.toJSON (builtins.attrNames config.developer.resolvedProfiles)
+  );
+
   # bridge supervisor — spawns mcpgateway.translate per stdio server with bridge.port
   bridge_supervisor_script = pkgs.writeTextFile {
     name = "contextforge-bridge-supervisor";
@@ -357,6 +375,7 @@ let
           "@PORT@"
           "@PARSE_TOML_PY@"
           "@GATEWAY_PYTHON@"
+          "@PROFILES_JSON@"
         ]
         [
           "${pkgs.bash}/bin/bash"
@@ -374,6 +393,7 @@ let
             pkgs.drawio-mcp
             pkgs.fivetran-mcp-server
             pkgs.ava-mcp
+            headers_proxy
             temporal_mcp_ssm
             postgres_mcp
             windows_dev_mcp
@@ -385,6 +405,7 @@ let
           (toString cfg.port)
           "${bridge_supervisor_parse_toml_py}"
           "${gateway_venv}/bin/python"
+          "${profile_names}"
         ]
         (builtins.readFile ./scripts/bridge-supervisor.sh.tpl);
     executable = true;
@@ -403,8 +424,10 @@ let
           "@JQ@"
           "@DATA_DIR@"
           "@PARSE_TOML_PY@"
-          "@FILTER_TOOLS_PY@"
           "@LIST_RESOURCES_PY@"
+          "@GATEWAY_PYTHON@"
+          "@PROFILE_ACCESS_PY@"
+          "@PROFILES_JSON@"
         ]
         [
           "${pkgs.bash}/bin/bash"
@@ -419,8 +442,10 @@ let
           "${pkgs.jq}/bin/jq"
           data_dir
           "${sync_parse_toml_py}"
-          "${sync_filter_tools_py}"
           "${./scripts/list-resources.py}"
+          "${gateway_venv}/bin/python"
+          "${./scripts}/profile_access.py"
+          "${profile_names}"
         ]
         (builtins.readFile ./scripts/sync.sh.tpl);
     executable = true;
@@ -485,7 +510,10 @@ let
         ]
         [
           "${pkgs.bash}/bin/bash"
-          (lib.makeBinPath [ pkgs.coreutils ])
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.jq
+          ])
           data_dir
           cfg.host
           (toString cfg.port)
@@ -670,6 +698,11 @@ in
           "mcpgw-bridges"
         ];
       };
+    };
+
+    xdg.configFile."mcp/snowflake-mcp-config.yaml" = {
+      source = snowflake_mcp_config;
+      force = true;
     };
 
     # 1. client wrapper on PATH

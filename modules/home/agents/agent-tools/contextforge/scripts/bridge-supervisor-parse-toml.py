@@ -1,3 +1,6 @@
+import json
+import os
+import shlex
 import sys
 
 try:
@@ -24,9 +27,13 @@ def current_platforms():
 
 
 available_platforms = current_platforms()
+installed_profiles = set(json.loads(open(sys.argv[2]).read())) if len(sys.argv) > 2 else None
 
 for server in data.get("servers", []):
     if not isinstance(server, dict):
+        continue
+    profiles = server.get("profiles")
+    if profiles is not None and installed_profiles is not None and not installed_profiles.intersection(profiles):
         continue
     transport = (server.get("transport") or "").lower()
     if transport != "stdio":
@@ -43,6 +50,6 @@ for server in data.get("servers", []):
     command = server.get("command", "")
     args = server.get("args") or []
     env = server.get("env") or {}
-    cmd_parts = [command] + args
-    env_pairs = " ".join(f"{k}={v}" for k, v in env.items())
-    print(f"{name}\t{port}\t{native}\t{' '.join(cmd_parts)}\t{env_pairs}")
+    cmd_parts = [os.path.expanduser(os.path.expandvars(part)) for part in [command] + args]
+    env_pairs = " ".join(f"{key}={shlex.quote(os.path.expandvars(value))}" for key, value in env.items())
+    print(f"{name}\t{port}\t{native}\t{shlex.join(cmd_parts)}\t{env_pairs}")

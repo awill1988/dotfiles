@@ -2,26 +2,21 @@
 set -euo pipefail
 export PATH="@PATH@:$PATH"
 
-# read virtual server uuid — fail fast, no polling
-uuid_file="@DATA_DIR@/virtual-server-id"
-if [[ ! -f "$uuid_file" ]]; then
-  echo "error: virtual server not configured." >&2
-  echo "the contextforge-setup service should create it automatically." >&2
-  echo "check service logs or run mcpgw-setup to repair manually." >&2
+# Resolve the physical cwd each time; inherited profile variables are not an
+# authority for selecting gateway access. Never fall back to the shared token.
+profile="$("@PROFILE_ROUTER@" --show-profile)"
+case "$profile" in
+  ''|*[!a-zA-Z0-9_-]*) echo "error: invalid resolved profile" >&2; exit 1 ;;
+esac
+client_file="@DATA_DIR@/profiles/$profile.json"
+if [[ ! -s "$client_file" ]]; then
+  echo "error: profile gateway access not configured; run contextforge-mcp-sync" >&2
   exit 1
 fi
-uuid="$(cat "$uuid_file")"
-
+uuid="$(jq -er '.server_id | strings | select(length > 0)' "$client_file")"
+MCP_AUTH="Bearer $(jq -er '.token | strings | select(length > 0)' "$client_file")"
+export MCP_AUTH
 export MCP_SERVER_URL="http://@GATEWAY_HOST@:@GATEWAY_PORT@/servers/$uuid/mcp/"
-
-# load jwt token for virtual server auth (acquired by setup service)
-token_file="@DATA_DIR@/gateway-token"
-if [[ -f "$token_file" ]]; then
-  export MCP_AUTH="Bearer $(cat "$token_file")"
-else
-  echo "error: gateway token missing; run mcpgw-setup" >&2
-  exit 1
-fi
 
 if [[ -x "@PROFILE_ROUTER@" ]]; then
   DRIVE_ACCOUNT="$("@PROFILE_ROUTER@" --show-client-drive-account)"

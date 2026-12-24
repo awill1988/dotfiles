@@ -1204,15 +1204,8 @@ let
     ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
       "$claude_dest_dir/settings.json" "${mkClaudeSettings p}" "$local_perms_file"
 
-    if [ ! -f "$claude_dest_dir/.claude.json" ]; then
-      install -m 600 "${mkClaudeUserConfig p}" "$claude_dest_dir/.claude.json"
-    else
-      ${pkgs.jq}/bin/jq -s '
-        .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
-      ' "$claude_dest_dir/.claude.json" "${mkClaudeUserConfig p}" > "$claude_dest_dir/.claude.json.tmp"
-      chmod 600 "$claude_dest_dir/.claude.json.tmp"
-      mv "$claude_dest_dir/.claude.json.tmp" "$claude_dest_dir/.claude.json"
-    fi
+    ${pkgs.python3}/bin/python3 ${./reconcile-claude-mcp.py} \
+      "$claude_dest_dir/.claude.json" "${mkClaudeUserConfig p}" "${p.name}"
 
   '';
 
@@ -1409,15 +1402,8 @@ let
         ${optionalString (p.name == primaryProfile.name) ''
           for primary_claude_base in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}"; do
             mkdir -p "$primary_claude_base"
-            if [ ! -f "$primary_claude_base/.claude.json" ]; then
-              install -m 600 "${mkClaudeUserConfig p}" "$primary_claude_base/.claude.json"
-            else
-              ${pkgs.jq}/bin/jq -s '
-                .[0] + {autoUpdates: false, mcpServers: ((.[0].mcpServers // {}) + .[1].mcpServers | with_entries(.value |= del(.disabledTools)))}
-              ' "$primary_claude_base/.claude.json" "${mkClaudeUserConfig p}" > "$primary_claude_base/.claude.json.tmp"
-              chmod 600 "$primary_claude_base/.claude.json.tmp"
-              mv "$primary_claude_base/.claude.json.tmp" "$primary_claude_base/.claude.json"
-            fi
+            ${pkgs.python3}/bin/python3 ${./reconcile-claude-mcp.py} \
+              "$primary_claude_base/.claude.json" "${mkClaudeUserConfig p}" "${p.name}"
           done
         ''}
 

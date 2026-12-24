@@ -45,7 +45,7 @@ fi
 mkdir -p "@CONFIG_DIR@"
 
 temp_file="$(mktemp)"
-python3 "@PARSE_TOML_PY@" "$config_file" "$temp_file"
+python3 "@PARSE_TOML_PY@" "$config_file" "$temp_file" "@PROFILES_JSON@"
 
 chmod 600 "$temp_file"
 mv "$temp_file" "$output_file"
@@ -343,20 +343,8 @@ if [[ -f "$bridge_fail_marker" ]]; then
   echo "  tail ~/Library/Logs/contextforge-bridge.log"
 fi
 
-# in reconcile mode, skip tool discovery when no new servers were registered
-if [[ "$reconcile" -eq 1 && ! -f "$new_reg_marker" ]]; then
-  echo "reconcile: all servers registered, skipping tool discovery"
-  rm -f "$new_reg_marker"
-  exit 0
-fi
-rm -f "$new_reg_marker"
-
-# associate discovered tools with the virtual server, applying exclude_tools policy.
-# waits for tool discovery to stabilize after registering new gateways.
-uuid_file="@DATA_DIR@/virtual-server-id"
-if [[ -f "$uuid_file" ]]; then
-  uuid="$(cat "$uuid_file")"
-
+# Reuse discovery on unchanged registrations, but always reconcile profile policy.
+if [[ "$reconcile" -ne 1 || -f "$new_reg_marker" ]]; then
   wait_for_stable_tools 15
 
   # retry gateways that ended up with 0 tools — bridge subprocess may have been
@@ -423,26 +411,13 @@ if [[ -f "$uuid_file" ]]; then
     wait_for_stable_tools 10
   fi
 
-  tool_output="$(list_resources tools | python3 "@FILTER_TOOLS_PY@" "$config_file")"
-
-  tool_ids="$(echo "$tool_output" | @JQ@ -c '.ids')"
-  tool_count="$(echo "$tool_output" | @JQ@ '.ids | length')"
-  excluded_list="$(echo "$tool_output" | @JQ@ -r '.excluded | join(", ")')"
-
-  if [[ -n "$tool_ids" ]]; then
-    http_code="$(gateway_curl -s --max-time 10 -o /dev/null -w '%{http_code}' \
-      -X PUT -H "Content-Type: application/json" \
-      -d "{\"associatedTools\": $tool_ids}" \
-      "$gateway_url/v1/servers/$uuid" 2>/dev/null)" || http_code="000"
-    if [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
-      echo ""
-      echo "virtual server: $tool_count tools associated"
-      if [[ -n "$excluded_list" ]]; then
-        echo "  excluded: $excluded_list"
-      fi
-    else
-      echo ""
-      echo "virtual server: failed to associate tools (http $http_code)"
-    fi
-  fi
 fi
+rm -f "$new_reg_marker"
+
+# Profile views are reconciled even when no upstream registration changed.
+# Signing credentials are used only by the local management process.
+set -a
+. "@CONFIG_DIR@/gateway.env"
+. "@CONFIG_DIR@/gateway-secrets.env"
+set +a
+@GATEWAY_PYTHON@ "@PROFILE_ACCESS_PY@" "$gateway_url" "@DATA_DIR@" "$config_file" "@PROFILES_JSON@"

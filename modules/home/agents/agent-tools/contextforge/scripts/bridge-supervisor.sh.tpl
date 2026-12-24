@@ -95,7 +95,7 @@ fi
 config_file="@CONFIG_DIR@/mcp-servers.toml"
 
 # extract bridge configs: "name command arg1 arg2 ... |port|key1=val1 key2=val2"
-readarray -t bridges < <(python3 "@PARSE_TOML_PY@" "$config_file")
+readarray -t bridges < <(python3 "@PARSE_TOML_PY@" "$config_file" "@PROFILES_JSON@")
 
 if [[ ${#bridges[@]} -eq 0 ]]; then
   echo "bridge supervisor: no stdio bridges configured, idling"

@@ -11,6 +11,7 @@ except ModuleNotFoundError:
 
 config_path = sys.argv[1]
 output_path = sys.argv[2]
+installed_profiles = set(json.load(open(sys.argv[3]))) if len(sys.argv) > 3 else None
 
 
 def read_toml(path):
@@ -73,6 +74,9 @@ if not isinstance(servers, list):
 inventory = []
 for item in servers:
     if not isinstance(item, dict):
+        continue
+    profiles = item.get("profiles")
+    if profiles is not None and installed_profiles is not None and not installed_profiles.intersection(profiles):
         continue
     platforms = item.get("platforms") or []
     if platforms and not available_platforms.intersection(platforms):

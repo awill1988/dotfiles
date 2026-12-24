@@ -268,10 +268,15 @@
 
       homeConfigurations = {
         macbook-work = home-manager.lib.homeManagerConfiguration {
-          pkgs = import inputs.nixpkgs { system = "aarch64-darwin"; };
+          pkgs = import inputs.nixpkgs {
+            system = "aarch64-darwin";
+            inherit (nixpkgsConfig) config overlays;
+          };
           extraSpecialArgs.profileInstallation = "work";
           modules = [
             self.homeManagerModules.home-developer-profiles
+            ./modules/home/upgrade-registry.nix
+            ./modules/home/agents/agent-tools/contextforge
             ./home/work-mac.nix
             { developer = developerFor "macbook-work"; }
           ];

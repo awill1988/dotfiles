@@ -12,7 +12,6 @@ if ! flock -n 9; then
 fi
 
 url="@GATEWAY_URL@"
-uuid_file="@DATA_DIR@/virtual-server-id"
 token_file="@DATA_DIR@/gateway-token"
 
 # wait for gateway health (60s max, 2s intervals)
@@ -55,55 +54,10 @@ gateway_curl() {
   command curl -H "Authorization: Bearer $(cat "$token_file")" "$@"
 }
 
-# ensure virtual server exists — validate saved uuid against live gateway
+# Profile virtual servers and scoped credentials are reconciled by sync.
 first_run=1
-needs_create=0
-if [[ -f "$uuid_file" ]]; then
-  saved_uuid="$(cat "$uuid_file")"
-  if gateway_curl -sf --max-time 5 "$url/v1/servers/$saved_uuid" >/dev/null 2>&1; then
-    echo "virtual server verified: $saved_uuid"
-    first_run=0
-  else
-    echo "virtual server stale (db recreated?), removing $uuid_file"
-    rm -f "$uuid_file"
-    needs_create=1
-  fi
-else
-  needs_create=1
-fi
-
-if [[ "$needs_create" -eq 1 ]]; then
-  response="$(gateway_curl -sf --max-time 10 -X POST \
-    -H "Content-Type: application/json" \
-    -d '{"server": {"name": "contextforge-all", "associatedTools": []}}' \
-    "$url/v1/servers" 2>/dev/null)" || {
-    # 409 means it already exists — fetch the existing uuid
-    uuid="$(gateway_curl -sf --max-time 10 "$url/v1/servers?limit=0" 2>/dev/null \
-      | jq -r '.[] | select(.name == "contextforge-all") | .id // empty')"
-    if [[ -z "$uuid" ]]; then
-      echo "error: failed to create or find virtual server" >&2
-      exit 1
-    fi
-    echo "virtual server already exists: $uuid"
-  }
-
-  if [[ -z "${uuid:-}" ]]; then
-    uuid="$(echo "$response" | jq -r '.id // .uuid // empty')"
-    if [[ -z "$uuid" ]]; then
-      echo "error: no uuid returned from server creation" >&2
-      echo "response: $response" >&2
-      exit 1
-    fi
-  fi
-
-  # atomic write
-  tmp="$(mktemp)"
-  echo "$uuid" > "$tmp"
-  mv "$tmp" "$uuid_file"
-  echo "virtual server created: $uuid"
-
-  # stale uuid means gateway registrations are also gone — trigger re-sync
-  echo "gateway db may have been recreated, run contextforge-mcp-sync to re-register servers"
+if [[ -d "@DATA_DIR@/profiles" ]]; then
+  first_run=0
 fi
 
 # source secrets so env var expansion in headers works (CONTEXT7_API_KEY, etc.)

@@ -1,41 +1,27 @@
 # contextforge
 
-Home-manager module for the [ContextForge MCP gateway](https://github.com/IBM/mcp-context-forge) — a local MCP aggregation server that exposes multiple tool servers behind a single virtual-server endpoint.
+Home-manager module for the [ContextForge MCP gateway](https://github.com/IBM/mcp-context-forge) — a local MCP aggregation server that exposes multiple tool servers behind profile-scoped virtual-server endpoints.
 
 ## Architecture
 
-```
-  mcp-servers.toml          darwin-rebuild /
-  (server definitions)     home-manager switch
-         │                        │
-         ▼                        ▼
-  xdg.configFile ──► ~/.config/contextforge/mcp-servers.toml
-                              │
-              ┌───────────────┼────────────────────┐
-              │               │                    │
-   ┌──────────▼──────────┐   │   ┌────────────────▼──────────────┐
-   │  gateway service    │   │   │  bridge supervisor service    │
-   │  port 4444          │   │   │  spawns mcpgateway.translate  │
-   │  launchd / systemd  │   │   │  per stdio server             │
-   └──────────┬──────────┘   │   └───────┬────────────────────────┘
-              │              │           │  ports 4450+
-              │   ┌──────────▼────────┐  │
-              │   │  setup (one-shot) │  │
-              │   │  creates vserver  │  │
-              │   │  acquires token   │  │
-              │   └──────────┬────────┘  │
-              │              │           │
-              │    writes virtual-server-id
-              │    writes gateway-token
-              │              │           │
-   ┌──────────▼──────────────▼───────────▼──┐
-   │                mcpgw-wrapper            │
-   │  (stdio bridge — AI clients spawn this) │
-   └────────────────────────────────────────┘
-              │
-              ▼
-   contextforge-mcp-sync
-   (registers HTTP + bridged servers with gateway)
+```mermaid
+flowchart TD
+  Config[mcp-servers.toml] --> Bridges[bridge supervisor]
+  Config --> Sync[contextforge-mcp-sync]
+  Setup[setup service] --> Sync
+  Sync --> Work[contextforge-work]
+  Sync --> Personal[contextforge-personal]
+  Sync --> Credentials[profile client credentials]
+  Claude --> Wrapper[mcpgw-wrapper]
+  Wrapper --> Router[profile-router: physical cwd]
+  Credentials --> Wrapper
+  Wrapper --> Work
+  Wrapper --> Personal
+  Work --> Custom[custom work gateways]
+  Work --> Shared[shared gateways]
+  Personal --> Shared
+  Bridges --> Custom
+  Bridges --> Shared
 ```
 
 ## Zero-touch setup
@@ -46,10 +32,71 @@ After enabling the module, a single `darwin-rebuild switch` or `home-manager swi
 2. **Pre-agent bootout** (darwin) unloads existing launchd agents so new plists can be loaded cleanly
 3. **Gateway service** starts and binds to the configured host/port
 4. **Bridge supervisor** reads `mcp-servers.toml`, spawns `mcpgateway.translate` per stdio server with a `bridge.port`
-5. **Setup service** (one-shot) waits for the gateway health endpoint, creates a virtual server, acquires a JWT token, and runs `contextforge-mcp-sync` (which registers gateways and associates all tools with the virtual server)
+5. **Setup service** (one-shot) waits for gateway health, acquires a management token, and runs `contextforge-mcp-sync`, which registers gateways and reconciles profile virtual servers and scoped client credentials
 6. **Post-activation ensure** re-bootstraps any launchd agents that failed to load during the home-manager lifecycle
 
 All stages are idempotent. Subsequent rebuilds skip directory creation and server creation if artifacts already exist.
+
+## Profile access
+
+`mcpgw-wrapper` resolves the physical working directory with `profile-router`
+on connection. An inherited `DEVELOPER_PROFILE` cannot select another profile.
+Each client receives a token scoped to its profile's virtual server and MCP
+permissions; management credentials stay in the setup and sync processes.
+Concurrent sessions select independent views. Reconnect after changing a
+session's working directory or applying this migration.
+
+
+
+Server definitions can declare `profiles = ["work"]`. Omitted `profiles`
+means shared access; an empty list grants no profile access. Sync associates
+tools by gateway ID and applies `exclude_tools` within each view. Undeclared
+gateways are excluded. Profile policy is reconciled even when no upstream
+registration changes. Bridges restricted to profiles absent from the host
+are neither launched nor registered.
+
+```mermaid
+sequenceDiagram
+  participant Client as Claude
+  participant Wrapper as mcpgw-wrapper
+  participant Router as profile-router
+  participant Gateway as ContextForge
+  Client->>Wrapper: connect from cwd
+  Wrapper->>Router: resolve profile
+  Router-->>Wrapper: work
+  Wrapper->>Gateway: profile endpoint + scoped token
+  Gateway-->>Client: permitted tool catalog
+  Client->>Gateway: call tool
+  Gateway->>Gateway: enforce server scope and tool association
+```
+
+Grafana, Langfuse staging and production, Temporal, Snowflake, and Postgres
+are work-only gateway registrations. Langfuse refreshes perimeter and Basic
+authentication headers through `ava-mcp headers` for each upstream HTTP
+request. Temporal and Postgres retain their service-specific AWS profiles.
+Snowflake credentials belong in `mcpgw-bridge.env`; its service configuration
+is installed at `~/.config/mcp/snowflake-mcp-config.yaml`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Resolve: client connects
+  Resolve --> Denied: routing fails or profile credentials missing
+  Resolve --> Scoped: profile credentials available
+  Scoped --> Allowed: associated tool
+  Scoped --> Denied: another server or unassociated tool
+  Allowed --> Scoped: subsequent request
+  Scoped --> Resolve: reconnect from a new cwd
+```
+
+Claude retains ContextForge as its only managed local work MCP and keeps
+organizational connectors enabled. Activation removes the retired direct
+work registrations, preserving unrelated state and creating a mode `0600`
+`.claude.json.pre-contextforge` backup before the first removal. Sync empties
+the legacy `contextforge-all` view. Restart existing clients after activation.
+
+Profile routing isolates managed client access under the same local OS user;
+it does not isolate files or credentials from other processes owned by that
+user.
 
 ## MCP server definitions
 
@@ -97,6 +144,7 @@ Field reference:
 | `args` | list | `[]` | stdio command arguments |
 | `env` | table | `{}` | extra env vars for stdio servers |
 | `platforms` | list | all platforms | hosts that may start and register the server (`linux`, `darwin`, or `wsl`) |
+| `profiles` | list | all installed profiles | developer profiles permitted to access this gateway's tools |
 | `bridge.port` | int | — | HTTP bridge port (auto-derives URL as `http://127.0.0.1:{port}/mcp`) |
 | `bridge.url` | string | — | explicit bridge URL (overrides port-derived URL) |
 | `gateway_register` | bool | auto | register with gateway (true for http, bridge-dependent for stdio) |
@@ -133,7 +181,7 @@ virtual server: 39 tools associated
 
 - Gateway: **4444**
 - Reserved: 4445-4449
-- Bridges: **4450+**, alpha-sorted by server name
+- Bridges: **4450+**, stable assignments per server
 
 Current assignments:
 
@@ -142,8 +190,19 @@ Current assignments:
 | 4450 | aws |
 | 4451 | aws-docs |
 | 4452 | opnsense |
-| 4453 | postgres |
-| 4454 | slack |
+| 4454 | yourmood-ai-mercury |
+| 4455 | yourmood-ai-gyst |
+| 4457 | drawio |
+| 4458 | windows-dev |
+| 4459 | grafana |
+| 4460 | qgis |
+| 4462 | inkscape |
+| 4463 | firefox-devtools |
+| 4464 | langfuse-staging |
+| 4465 | langfuse-production |
+| 4466 | postgres |
+| 4467 | snowflake |
+| 4468 | temporal |
 
 ### Bridge secrets
 
@@ -179,8 +238,8 @@ OPNSENSE_SSH_HOST=10.0.0.1
 | `~/.config/contextforge/mcp-servers.json` | contextforge-mcp-sync | resolved server inventory |
 | `~/.config/contextforge/mcpgw-bridge.env` | user (manual) | secrets for bridged servers |
 | `~/.local/share/contextforge/gateway.db` | gateway process | sqlite database |
-| `~/.local/share/contextforge/virtual-server-id` | setup service | UUID of the virtual server |
-| `~/.local/share/contextforge/gateway-token` | setup service | JWT token for wrapper auth |
+| `~/.local/share/contextforge/gateway-token` | setup service | management JWT used by setup and sync |
+| `~/.local/share/contextforge/profiles/<profile>.json` | sync | virtual server ID and scoped client token, mode `0600` |
 | `~/.cache/contextforge/npm/` | bridge supervisor | npx package cache |
 | `~/.cache/contextforge/uv/` | bridge supervisor | uv package cache |
 
@@ -298,8 +357,9 @@ mcpgw-status
 # bridges running
 mcpgw-bridges
 
-# virtual server and token configured
-cat ~/.local/share/contextforge/virtual-server-id
+# profile virtual server configured (do not print client tokens)
+profile_name="$(profile-router --show-profile)"
+jq -r .server_id "$HOME/.local/share/contextforge/profiles/$profile_name.json"
 ls -la ~/.local/share/contextforge/gateway-token
 
 # sync servers and register with gateway
@@ -332,19 +392,20 @@ journalctl --user -u contextforge-bridge-supervisor
 
 The gateway stores all state in a single SQLite DB (`gateway.db`). If the DB is lost or corrupted (unclean shutdown, disk I/O error, version migration), three things go stale:
 
-1. **Virtual server** — the saved UUID no longer exists in the new DB
+1. **Profile virtual servers** — saved IDs no longer exist in the new DB
 2. **Gateway registrations** — all registered MCP servers are gone
 3. **JWT token** — still valid (minted from a static secret, not stored in DB)
 
 ### Automatic recovery (on service restart)
 
-The setup service validates the saved UUID on every run by querying `GET /servers/{uuid}` against the live gateway. If the server doesn't exist:
+The setup service runs `contextforge-mcp-sync` on every start. Sync registers
+missing gateways, discovers tools, recreates missing profile virtual servers,
+and atomically replaces their client credentials. The management token remains
+valid while the configured signing secret and local administrator identity
+remain unchanged.
 
-1. Removes stale `virtual-server-id` and `gateway-token`
-2. Creates a new virtual server and mints a fresh token
-3. Runs `contextforge-mcp-sync` to re-register gateways and associate tools with the virtual server
-
-This handles the common case where `darwin-rebuild switch` or a crash cycles the gateway and the DB gets recreated. The setup service runs at boot (`RunAtLoad=true`), so recovery is automatic after a reboot.
+The setup service runs at boot (`RunAtLoad=true`). Reconnect clients after
+recovery so they load the current profile server ID and scoped token.
 
 ### Manual recovery (mid-session)
 

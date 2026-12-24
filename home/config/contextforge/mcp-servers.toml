@@ -114,6 +114,7 @@ gateway_register = true
 
 [[servers]]
 name = "grafana"
+profiles = ["work"]
 transport = "stdio"
 command = "ava-mcp"
 args = ["exec", "--watch-cookie", "--perimeter", "https://staff.arrofinance.io", "--probe-path", "/ops/grafana/api/health", "--firefox-profile", "arrofinance.com", "--cookie-env", "GRAFANA_EXTRA_HEADERS", "--cookie-format", "json-header", "--unset-env", "GRAFANA_SERVICE_ACCOUNT_TOKEN", "--unset-env", "GRAFANA_API_KEY", "--unset-env", "GRAFANA_USERNAME", "--unset-env", "GRAFANA_PASSWORD", "--", "uvx", "mcp-grafana@2.2.0", "-transport", "streamable-http", "-address", "127.0.0.1:4459", "-allowed-hosts", "127.0.0.1:4459,localhost:4459,[::1]:4459,127.0.0.1,localhost", "-disable-write", "-disable-admin", "-disable-provisioning", "-disable-annotations", "-disable-incident", "-disable-oncall", "-disable-asserts", "-disable-assistant", "-disable-agento11y", "-disable-api", "-disable-config", "-disable-plugin", "-disable-snapshot", "-disable-rendering", "-disable-examples", "-disable-cloudwatch", "-disable-cloudlogging", "-disable-elasticsearch", "-disable-graphite", "-disable-influxdb", "-disable-quickwit", "-disable-pyroscope", "-disable-sql"]
@@ -153,4 +154,49 @@ transport = "stdio"
 command = "npx"
 args = ["--yes", "@mozilla/firefox-devtools-mcp@latest", "--viewport", "1280x720", "--toolPreset", "developer", "--outputFile", "/tmp/firefox-devtools-mcp.log"]
 bridge = { port = 4463 }
+gateway_register = true
+
+[[servers]]
+name = "langfuse-staging"
+profiles = ["work"]
+transport = "stdio"
+command = "contextforge-headers-proxy"
+args = ["https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=staging", "--", "ava-mcp", "headers", "--perimeter", "https://staff.arrofinance.io", "--probe-path", "/ops/langfuse/api/public/health", "--firefox-profile", "arrofinance.com", "--basic-file", "~/.config/ava-mcp/langfuse-staging.basic"]
+bridge = { port = 4464 }
+gateway_register = true
+
+[[servers]]
+name = "langfuse-production"
+profiles = ["work"]
+transport = "stdio"
+command = "contextforge-headers-proxy"
+args = ["https://staff.arrofinance.io/ops/langfuse/api/public/mcp?project=production", "--", "ava-mcp", "headers", "--perimeter", "https://staff.arrofinance.io", "--probe-path", "/ops/langfuse/api/public/health", "--firefox-profile", "arrofinance.com", "--basic-file", "~/.config/ava-mcp/langfuse-production.basic"]
+bridge = { port = 4465 }
+gateway_register = true
+
+[[servers]]
+name = "postgres"
+profiles = ["work"]
+transport = "stdio"
+command = "contextforge-postgres-mcp"
+env = { AWS_PROFILE = "arro-production", AWS_REGION = "us-west-2" }
+bridge = { port = 4466 }
+gateway_register = true
+
+[[servers]]
+name = "snowflake"
+profiles = ["work"]
+transport = "stdio"
+command = "uvx"
+args = ["snowflake-labs-mcp", "--service-config-file", "~/.config/mcp/snowflake-mcp-config.yaml"]
+bridge = { port = 4467 }
+gateway_register = true
+
+[[servers]]
+name = "temporal"
+profiles = ["work"]
+transport = "stdio"
+command = "temporal-mcp-ssm"
+env = { TEMPORAL_AWS_PROFILE = "arro-observability", TEMPORAL_AWS_REGION = "us-west-2" }
+bridge = { port = 4468 }
 gateway_register = true
