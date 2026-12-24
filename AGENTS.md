@@ -94,5 +94,5 @@ sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-personal
 - This repository (`~/projects/awill1988/dotfiles`) runs under the `personal` developer profile
 - All commits are authored and signed as `Adam Williams <adam@williams.engineer>`
 - Primary agent orchestrator is `agy` with peers `claude` and `codex`
-- Corporate/work repositories (`~/projects/arro/*`) resolve to the `work` profile and must exclusively use `claude-secondary` (`CLAUDE_CONFIG_DIR=~/.config/claude-secondary`)
+- Corporate/work repositories (paths configured in `userinfo.nix` under `profiles.work.pathPrefixes`) resolve to the `work` profile and must exclusively use `claude-secondary` (`CLAUDE_CONFIG_DIR=~/.config/claude-secondary`)
 - Autonomous continuous loops (`agent-loop` / `loop`) adhere to active profile boundaries and isolate iterations into Git worktrees (`wt switch -c`)

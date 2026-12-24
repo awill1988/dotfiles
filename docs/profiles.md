@@ -7,12 +7,16 @@ default even when the parent shell exported another identity.
 
 ## Project paths
 
+Paths below are examples. Actual roots come from `profiles.<id>.pathPrefixes`
+and `folderOverrides` in [`userinfo.nix`](../userinfo.nix); organization names
+are configuration values, not routing rules.
+
 | Directory and descendants | Personal Mac or Debian WSL | Work Mac |
 | --- | --- | --- |
 | `~/projects/personal`, `~/projects/awill1988` | `personal` | Refused |
-| `~/projects/arro` | `work` | `work` |
-| `~/projects/arro/security-audit` | `work` with audit AWS settings | `work` with audit AWS settings |
-| `~/projects/yourmood.ai`, `~/projects/yourmood-ai`, `~/projects/yourmood` | `yourmoodai` | Refused |
+| `~/projects/work` | `work` | `work` |
+| `~/projects/work/security-audit` | `work` with audit AWS settings | `work` with audit AWS settings |
+| `~/projects/yourmood.ai` | `yourmoodai` | Refused |
 | Unmapped folder | `personal` | `work` |
 
 ## Configure a machine
@@ -36,9 +40,9 @@ For example, add another directory to the existing business profile's
 instead, add an entry like this inside `folderOverrides`.
 
 ```nix
-"~/projects/arro/security-audit" = {
+"~/projects/work/security-audit" = {
   inherits = "work";
-  aws.profile = "arro-audit-role";
+  aws.profile = "work-audit-role";
   env.SECURITY_AUDIT_ACTIVE = "1";
 };
 ```
@@ -54,7 +58,7 @@ The router rejects roots reserved for excluded identities. It chooses the
 longest matching folder override first. Without an explicit `inherits` there,
 the longest matching profile root supplies the identity, falling back to the
 machine default. A root matches itself and its descendants. For example,
-`~/projects/arro-other` falls outside `~/projects/arro`.
+`~/projects/work-other` falls outside `~/projects/work`.
 
 ```mermaid
 flowchart LR
@@ -108,16 +112,19 @@ as shell code inside the resolver. Keep it private. It can override service
 settings after a Drive binding. Folder settings apply last. The shell imports
 only managed names. Extra local variables stay in routed child commands.
 
-- `profile-router --explain` prints host, physical path, rule and profile.
-- `profile-router --list-profiles` lists installed IDs.
-- `profile-router --show-profile` prints the selected ID for scripts.
-- `profile-router --show-env` shows selected service and client settings.
+- `profile` (or `profile --show`) prints the selected ID.
+- `profile --list` lists installed IDs.
+- `profile --explain` prints host, physical path, rule and profile.
+- `profile --show-env` shows selected service and client settings.
   Check the output for private paths and account names before sharing.
-- `profile-router --doctor` checks the selected AWS config path when set.
+- `profile --doctor` checks the selected AWS config path when set.
   Verify credentials separately.
 - In a trusted direnv file, `use_profile work` succeeds only in a work
   directory. A conflicting request fails. An inherited `DEVELOPER_PROFILE`
   cannot choose a profile.
+
+`profile command args...` runs a command with the directory's environment.
+The existing `profile-router` command and its options remain available.
 
 ## Save a work Mac checkpoint
 
