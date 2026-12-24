@@ -7,6 +7,33 @@
 let
   cfg = config.programs.codex;
   codex_config_dir = "${config.xdg.configHome}/codex";
+  default_profile_name = config.developer.defaultProfile or null;
+  default_profile =
+    if
+      default_profile_name != null && (config.developer.resolvedProfiles or { }) ? ${default_profile_name}
+    then
+      config.developer.resolvedProfiles.${default_profile_name}
+    else
+      null;
+  default_codex_home =
+    if default_profile != null && (default_profile.agents.codex.enable or true) then
+      if default_profile.agents.codex.configDir != null then
+        builtins.replaceStrings
+          [
+            "~/"
+            "$HOME/"
+            "\${HOME}/"
+          ]
+          [
+            "${config.home.homeDirectory}/"
+            "${config.home.homeDirectory}/"
+            "${config.home.homeDirectory}/"
+          ]
+          default_profile.agents.codex.configDir
+      else
+        "${config.xdg.configHome}/profiles/${default_profile.name}/codex"
+    else
+      codex_config_dir;
   local_skills_dir = "${config.home.homeDirectory}/.local/share/agent-skills";
   config_source = ./config.toml;
   permsLib = import ../../../../developer/permissions.nix { inherit lib; };
@@ -25,7 +52,14 @@ let
     ];
     text = ''
       run_codex() {
-        active_config_dir="''${CODEX_HOME:-''${CODEX_CONFIG_DIR:-${codex_config_dir}}}"
+        if [[ "''${CODEX_DISABLED:-0}" == "1" ]]; then
+          echo "codex is disabled in developer profile ''${DEVELOPER_PROFILE:-unknown}" >&2
+          exit 1
+        fi
+
+        active_config_dir="''${CODEX_HOME:-''${CODEX_CONFIG_DIR:-${default_codex_home}}}"
+        export CODEX_HOME="$active_config_dir"
+        export CODEX_CONFIG_DIR="$active_config_dir"
         target_dir="$active_config_dir/skills"
 
         if [[ -d "${local_skills_dir}" ]]; then
@@ -63,17 +97,42 @@ let
           set -- -c 'tui.theme="terminal-current"' "$@"
         fi
 
-        ${
-          if (config.programs.agent-mux.enable or false) then
-            ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name codex -- "${cfg.package}/bin/codex" "$@"''
-          else
-            ''exec "${cfg.package}/bin/codex" "$@"''
-        }
+        exec "${cfg.package}/bin/codex" "$@"
       }
 
-      if [ "''${PROFILE_ROUTER_ACTIVE:-0}" = "1" ]; then
-        run_codex "$@"
-      else
+      ${lib.optionalString (config.programs.agent-mux.enable or false) ''
+        if [[ "''${AGENT_LAUNCH_MODE:-}" != "direct" ]]; then
+          if [[ "''${PROFILE_ROUTER_ACTIVE:-0}" != "1" ]]; then
+            ${
+              if config.developer.profileRouter != null then
+                ''
+                  # shellcheck disable=SC2016
+                  "${config.developer.profileRouter}/bin/profile-router" sh -c '
+                    if [ "''${CODEX_DISABLED:-0}" = "1" ]; then
+                      echo "codex is disabled in developer profile ''${DEVELOPER_PROFILE:-unknown}" >&2
+                      exit 1
+                    fi
+                  '
+                ''
+              else
+                ''
+                  if command -v profile-router >/dev/null 2>&1; then
+                    # shellcheck disable=SC2016
+                    profile-router sh -c '
+                      if [ "''${CODEX_DISABLED:-0}" = "1" ]; then
+                        echo "codex is disabled in developer profile ''${DEVELOPER_PROFILE:-unknown}" >&2
+                        exit 1
+                      fi
+                    '
+                  fi
+                ''
+            }
+          fi
+          exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "''${AGENT_MUX_NAME:-codex}" -- "$0" "$@"
+        fi
+      ''}
+
+      if [[ "''${PROFILE_ROUTER_ACTIVE:-0}" != "1" ]]; then
         export PROFILE_ROUTER_ACTIVE=1
         ${
           if config.developer.profileRouter != null then
@@ -82,12 +141,13 @@ let
             ''
               if command -v profile-router >/dev/null 2>&1; then
                 exec profile-router "$0" "$@"
-              else
-                run_codex "$@"
               fi
             ''
         }
       fi
+
+      unset PROFILE_ROUTER_ACTIVE
+      run_codex "$@"
     '';
   };
 in
@@ -131,7 +191,7 @@ in
       };
 
       programs.codex.package = lib.mkDefault pkgs.codex;
-      home.sessionVariables.CODEX_HOME = lib.mkDefault codex_config_dir;
+      home.sessionVariables.CODEX_HOME = lib.mkDefault default_codex_home;
 
       # Keep private skills outside the Nix store. This wrapper materializes them
       # into Codex's native discovery directory at every invocation.

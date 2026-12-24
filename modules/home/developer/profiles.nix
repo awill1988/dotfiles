@@ -617,7 +617,7 @@ let
         if p.agents.opencode.configDir != null then
           builtins.replaceStrings [ "~" ] [ "$HOME" ] p.agents.opencode.configDir
         else
-          "${config.xdg.configHome}/profiles/${p.name}/opencode";
+          "\${XDG_CONFIG_HOME:-$HOME/.config}/profiles/${p.name}/opencode";
     in
     pkgs.writeShellApplication {
       name = "opencode-${p.name}";
@@ -627,6 +627,11 @@ let
           echo "directory does not select ${p.name}" >&2
           exit 1
         fi
+        ${lib.optionalString (config.programs.agent-mux.enable or false) ''
+          if [[ "''${AGENT_LAUNCH_MODE:-}" != "direct" ]]; then
+            exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "opencode-${p.name}" -- "$0" "$@"
+          fi
+        ''}
         export OPENCODE_CONFIG_DIR="${target_dir}"
         export OPENCODE_CACHE_DIR="${target_dir}/cache"
         export OPENCODE_STATE_DIR="${target_dir}/state"
@@ -647,12 +652,7 @@ let
         export OTEL_LOGS_EXPORTER=none
         export DO_NOT_TRACK=1
 
-        ${
-          if (config.programs.agent-mux.enable or false) then
-            ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "opencode-${p.name}" -- "${pkgs.opencode}/bin/opencode" "$@"''
-          else
-            ''exec "${pkgs.opencode}/bin/opencode" "$@"''
-        }
+        exec "${pkgs.opencode}/bin/opencode" "$@"
       '';
     };
 
@@ -785,6 +785,7 @@ let
       "ENABLE_CLAUDEAI_MCP_SERVERS"
       "CODEX_CONFIG_DIR"
       "CODEX_HOME"
+      "CODEX_DISABLED"
       "AGY_CONFIG_DIR"
       "OPENCODE_CONFIG_DIR"
       "OPENCODE_CACHE_DIR"
@@ -808,7 +809,7 @@ let
   );
 
   # Helper script to dynamically route tools based on CWD
-  profile-router = pkgs.writeShellApplication {
+  profile_router_script = pkgs.writeShellApplication {
     name = "profile-router";
     runtimeInputs = with pkgs; [
       coreutils
@@ -898,7 +899,7 @@ let
               ''
             else
               ''
-                CLAUDE_CONFIG_DIR="${config.xdg.configHome}/profiles/${p.name}/claude"
+                CLAUDE_CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}/profiles/${p.name}/claude"
                 export CLAUDE_CONFIG_DIR
               ''
           }
@@ -917,8 +918,15 @@ let
           }
 
           ${
-            if p.agents.codex.configDir != null then
+            if !p.agents.codex.enable then
               ''
+                unset CODEX_CONFIG_DIR CODEX_HOME
+                CODEX_DISABLED="1"
+                export CODEX_DISABLED
+              ''
+            else if p.agents.codex.configDir != null then
+              ''
+                unset CODEX_DISABLED
                 CODEX_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] p.agents.codex.configDir}"
                 export CODEX_CONFIG_DIR
                 CODEX_HOME="$CODEX_CONFIG_DIR"
@@ -926,7 +934,8 @@ let
               ''
             else
               ''
-                CODEX_CONFIG_DIR="${config.xdg.configHome}/profiles/${p.name}/codex"
+                unset CODEX_DISABLED
+                CODEX_CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}/profiles/${p.name}/codex"
                 export CODEX_CONFIG_DIR
                 CODEX_HOME="$CODEX_CONFIG_DIR"
                 export CODEX_HOME
@@ -941,7 +950,7 @@ let
               ''
             else
               ''
-                AGY_CONFIG_DIR="${config.xdg.configHome}/profiles/${p.name}/antigravity"
+                AGY_CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}/profiles/${p.name}/antigravity"
                 export AGY_CONFIG_DIR
               ''
           }
@@ -962,11 +971,11 @@ let
               ''
             else
               ''
-                OPENCODE_CONFIG_DIR="${config.xdg.configHome}/profiles/${p.name}/opencode"
+                OPENCODE_CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}/profiles/${p.name}/opencode"
                 export OPENCODE_CONFIG_DIR
-                OPENCODE_CACHE_DIR="${config.xdg.cacheHome}/profiles/${p.name}/opencode"
+                OPENCODE_CACHE_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}/profiles/${p.name}/opencode"
                 export OPENCODE_CACHE_DIR
-                OPENCODE_STATE_DIR="${config.xdg.stateHome}/profiles/${p.name}/opencode"
+                OPENCODE_STATE_DIR="''${XDG_STATE_HOME:-$HOME/.local/state}/profiles/${p.name}/opencode"
                 export OPENCODE_STATE_DIR
               ''
           }
@@ -1047,7 +1056,20 @@ let
               }"
               export ENABLE_CLAUDEAI_MCP_SERVERS
             ''}
-            ${optionalString (fo.agents.codex.configDir != null) ''
+            ${optionalString (fo.agents.codex.enable != null) (
+              if fo.agents.codex.enable then
+                ''
+                  unset CODEX_DISABLED
+                ''
+              else
+                ''
+                  unset CODEX_CONFIG_DIR CODEX_HOME
+                  CODEX_DISABLED="1"
+                  export CODEX_DISABLED
+                ''
+            )}
+            ${optionalString (fo.agents.codex.configDir != null && fo.agents.codex.enable != false) ''
+              unset CODEX_DISABLED
               CODEX_CONFIG_DIR="${builtins.replaceStrings [ "~" ] [ "$HOME" ] fo.agents.codex.configDir}"
               export CODEX_CONFIG_DIR
               CODEX_HOME="$CODEX_CONFIG_DIR"
@@ -1139,6 +1161,8 @@ let
           echo "AWS_REGION=''${AWS_REGION:-}"
           echo "CLAUDE_CONFIG_DIR=''${CLAUDE_CONFIG_DIR:-}"
           echo "CODEX_CONFIG_DIR=''${CODEX_CONFIG_DIR:-}"
+          echo "CODEX_HOME=''${CODEX_HOME:-}"
+          echo "CODEX_DISABLED=''${CODEX_DISABLED:-}"
           echo "AGY_CONFIG_DIR=''${AGY_CONFIG_DIR:-}"
           echo "OPENCODE_CONFIG_DIR=''${OPENCODE_CONFIG_DIR:-}"
           exit 0
@@ -1151,6 +1175,28 @@ let
         exec "$cmd" "$@"
       fi
     '';
+  };
+
+  profile_command = pkgs.writeShellApplication {
+    name = "profile";
+    text = ''
+      if [[ $# -eq 0 ]]; then
+        set -- --show-profile
+      fi
+      case "$1" in
+        --list) shift; set -- --list-profiles "$@" ;;
+        --show) shift; set -- --show-profile "$@" ;;
+      esac
+      exec ${profile_router_script}/bin/profile-router "$@"
+    '';
+  };
+
+  profile-router = pkgs.symlinkJoin {
+    name = "profile-router";
+    paths = [
+      profile_router_script
+      profile_command
+    ];
   };
 
   configureClaude = p: ''

@@ -81,9 +81,11 @@ def resolve_profile(target_dir: Path) -> tuple[str, list[str]]:
         target_str = str(target_dir.resolve())
         home = str(Path.home())
         target_norm = target_str.replace(home, "~")
-        if target_norm.startswith("~/projects/arro"):
+        if target_norm == "~/projects/arro" or target_norm.startswith("~/projects/arro/"):
             profile = "work"
-        elif target_norm.startswith("~/projects/yourmood"):
+        elif target_norm == "~/projects/yourmood.ai" or target_norm.startswith(
+            "~/projects/yourmood.ai/"
+        ):
             profile = "yourmoodai"
         else:
             profile = os.environ.get("DEVELOPER_PROFILE", "personal")

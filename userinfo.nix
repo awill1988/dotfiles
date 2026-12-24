@@ -300,8 +300,6 @@ in
       identity.email = "founder@yourmood.ai";
       pathPrefixes = [
         "~/projects/yourmood.ai"
-        "~/projects/yourmood-ai"
-        "~/projects/yourmood"
       ];
       aws = {
         profile = "yourmood-prod";

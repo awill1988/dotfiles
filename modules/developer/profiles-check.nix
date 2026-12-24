@@ -41,7 +41,7 @@ let
                   allowedEnvPrefixes.aws = [ "AWS_PROFILE=work-staging" ];
                 };
                 mcp.extraAllow = [ "linear/*" ];
-                filesystem.additionalDirectories = [ "~/.config/arro" ];
+                filesystem.additionalDirectories = [ "~/.config/work" ];
               };
             };
             child = {
@@ -82,6 +82,9 @@ in
 assert
   pickNonNull synthCfg.profiles.parent_work.agents.code synthCfg.profiles.child.agents.code
   == "claude";
+assert
+  home_config.home.sessionVariables.CODEX_HOME
+  == "${home_config.home.homeDirectory}/.config/profiles/personal/codex";
 pkgs.runCommand "developer-profiles-contracts"
   {
     nativeBuildInputs = [
@@ -111,8 +114,8 @@ pkgs.runCommand "developer-profiles-contracts"
 
     # Work profile preserves baseline contextforge/* and includes work overrides
     assert "mcp__contextforge__*" in work_perms["allow"]
-    assert work_perms.get("additionalDirectories") == ["~/.config/arro"]
-    assert "Bash(AWS_PROFILE=arro-staging aws *)" in work_perms["allow"]
+    assert work_perms.get("additionalDirectories") == ["~/.config/work"]
+    assert "Bash(AWS_PROFILE=work-staging aws *)" in work_perms["allow"]
     for rule in work_perms["allow"]:
         assert "=*" not in rule, f"Wildcard env rule leaked into work allow: {rule}"
     PY
@@ -124,12 +127,12 @@ pkgs.runCommand "developer-profiles-contracts"
     unset DEVELOPER_PROFILE AWS_PROFILE AWS_REGION AWS_CONFIG_FILE DRIVE_ACCOUNT SECURITY_AUDIT_ACTIVE
 
     mkdir -p "$HOME/projects/awill1988/demo"
-    mkdir -p "$HOME/projects/arro/banking"
-    mkdir -p "$HOME/projects/arro/security-audit/nested"
+    mkdir -p "$HOME/projects/work/banking"
+    mkdir -p "$HOME/projects/work/security-audit/nested"
     mkdir -p "$HOME/.local/share/linkedin-profile-manager/career/sources/personal"
 
-    mkdir -p "$HOME/projects/yourmood.ai/demo" "$HOME/projects/arro-other"
-    ln -s "$HOME/projects/arro" "$HOME/work link"
+    mkdir -p "$HOME/projects/yourmood.ai/demo" "$HOME/projects/yourmood" "$HOME/projects/yourmood-ai" "$HOME/projects/work-other"
+    ln -s "$HOME/projects/work" "$HOME/work link"
     hook=${home_config.xdg.configFile."profile-router/activate.sh".source}
     direnvrc=${home_config.xdg.configFile."direnv/direnvrc".source}
     export GIT_AUTHOR_NAME="Test Owner"
@@ -145,6 +148,9 @@ pkgs.runCommand "developer-profiles-contracts"
       cd "$HOME"
       export DEVELOPER_PROFILE=work
       test "$(${profileRouter}/bin/profile-router --show-profile)" = personal
+      test "$(${profileRouter}/bin/profile)" = personal
+      test "$(${profileRouter}/bin/profile --show)" = personal
+      test "$(${profileRouter}/bin/profile --list)" = "$(${profileRouter}/bin/profile-router --list-profiles)"
       ${profileRouter}/bin/profile-router --explain | grep -q '^rule=host default$'
       if ${profileRouter}/bin/profile-router --doctor; then exit 1; fi
       mkdir -p "$XDG_CONFIG_HOME/aws"
@@ -155,37 +161,50 @@ pkgs.runCommand "developer-profiles-contracts"
     out_personal="$(cd "$HOME/projects/awill1988/demo" && "${profileRouter}/bin/profile-router" --show-env)"
     echo "$out_personal" | grep -q '^DEVELOPER_PROFILE=personal$'
     echo "$out_personal" | grep -q '^AWS_PROFILE=personal$'
+    echo "$out_personal" | grep -q "^CODEX_HOME=$HOME/.config/profiles/personal/codex$"
 
-    out_work="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" --show-env)"
+    out_projects_root="$(cd "$HOME/projects" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_projects_root" | grep -q '^DEVELOPER_PROFILE=personal$'
+    echo "$out_projects_root" | grep -q "^CODEX_HOME=$HOME/.config/profiles/personal/codex$"
+
+    out_yourmoodai="$(cd "$HOME/projects/yourmood.ai/demo" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_yourmoodai" | grep -q '^DEVELOPER_PROFILE=yourmoodai$'
+    echo "$out_yourmoodai" | grep -q "^CODEX_HOME=$HOME/.config/codex-secondary$"
+
+    out_work="$(cd "$HOME/projects/work/banking" && "${profileRouter}/bin/profile-router" --show-env)"
+    test "$(cd "$HOME/projects/work/banking" && "${profileRouter}/bin/profile")" = work
+    test "$(cd "$HOME/projects/work/banking" && "${profileRouter}/bin/profile" printenv DEVELOPER_PROFILE)" = work
     echo "$out_work" | grep -q '^DEVELOPER_PROFILE=work$'
-    echo "$out_work" | grep -q '^AWS_PROFILE=arro-staging$'
+    echo "$out_work" | grep -q '^AWS_PROFILE=work-staging$'
     echo "$out_work" | grep -q '^AWS_REGION=us-west-2$'
+    echo "$out_work" | grep -q '^CODEX_HOME=$'
+    echo "$out_work" | grep -q '^CODEX_DISABLED=1$'
 
     # folderOverrides must override AWS_PROFILE and export folder-scoped env vars
-    out_audit="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
+    out_audit="$(cd "$HOME/projects/work/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
     echo "$out_audit" | grep -q '^DEVELOPER_PROFILE=work$'
-    echo "$out_audit" | grep -q '^AWS_PROFILE=arro-audit-role$'
+    echo "$out_audit" | grep -q '^AWS_PROFILE=work-audit-role$'
 
-    audit_var="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" env | grep '^SECURITY_AUDIT_ACTIVE=')"
+    audit_var="$(cd "$HOME/projects/work/security-audit/nested" && "${profileRouter}/bin/profile-router" env | grep '^SECURITY_AUDIT_ACTIVE=')"
     [ "$audit_var" = "SECURITY_AUDIT_ACTIVE=1" ]
 
     # Runtime local.env overrides base profile defaults, while folderOverrides still win in folder scope
     mkdir -p "$XDG_CONFIG_HOME/profiles/work"
     cat > "$XDG_CONFIG_HOME/profiles/work/local.env" <<'EOF'
-    AWS_PROFILE=arro-observability
+    AWS_PROFILE=work-observability
     LOCAL_RUNTIME_MARKER=active
     EOF
 
-    out_work_local="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" --show-env)"
-    echo "$out_work_local" | grep -q '^AWS_PROFILE=arro-observability$'
-    local_marker="$(cd "$HOME/projects/arro/banking" && "${profileRouter}/bin/profile-router" env | grep '^LOCAL_RUNTIME_MARKER=')"
+    out_work_local="$(cd "$HOME/projects/work/banking" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_work_local" | grep -q '^AWS_PROFILE=work-observability$'
+    local_marker="$(cd "$HOME/projects/work/banking" && "${profileRouter}/bin/profile-router" env | grep '^LOCAL_RUNTIME_MARKER=')"
     [ "$local_marker" = "LOCAL_RUNTIME_MARKER=active" ]
 
-    out_audit_with_local="$(cd "$HOME/projects/arro/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
-    echo "$out_audit_with_local" | grep -q '^AWS_PROFILE=arro-audit-role$'
+    out_audit_with_local="$(cd "$HOME/projects/work/security-audit/nested" && "${profileRouter}/bin/profile-router" --show-env)"
+    echo "$out_audit_with_local" | grep -q '^AWS_PROFILE=work-audit-role$'
 
     out_drive="$(cd "$HOME/.local/share/linkedin-profile-manager/career/sources/personal" && "${profileRouter}/bin/profile-router" --show-drive-account)"
-    [ "$out_drive" = "adamwt88@gmail.com" ]
+    [ "$out_drive" = "owner@example.org" ]
 
     touch "$out"
   ''

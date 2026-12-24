@@ -360,9 +360,15 @@
             pkgs = import inputs.nixpkgs { inherit system; };
             home_config =
               if system == "aarch64-darwin" then
-                self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
+                (self.darwinConfigurations.macbook-personal.extendModules {
+                  modules = [
+                    { home-manager.sharedModules = [ ./modules/developer/profile-fixture.nix ]; }
+                  ];
+                }).config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}
               else
-                self.homeConfigurations.wsl-debian-personal.config;
+                (self.homeConfigurations.wsl-debian-personal.extendModules {
+                  modules = [ ./modules/developer/profile-fixture.nix ];
+                }).config;
           };
           claude-mcp = import ./modules/developer/mcp-check.nix {
             pkgs = import inputs.nixpkgs { inherit system; };
@@ -450,13 +456,18 @@
             pkgs.runCommand "work-profile-contract" { } ''
               export HOME="$TMPDIR/home" DEVELOPER_PROFILE=personal
               router="${work.home.path}/bin/profile-router"
+              profile="${work.home.path}/bin/profile"
               mkdir -p "$HOME/projects/yourmood.ai" "$HOME/projects/personal"
               cd "$HOME"
               test "$("$router" --list-profiles)" = work
               test "$("$router" --show-profile)" = work
+              test "$("$profile")" = work
+              test "$("$profile" --show)" = work
+              test "$("$profile" --list)" = work
               test "$("$router" printenv CLAUDE_CONFIG_DIR)" = "$HOME/.config/claude-secondary"
               for dir in projects/*; do
                 if (cd "$dir" && "$router" --show-profile); then exit 1; fi
+                if (cd "$dir" && "$profile"); then exit 1; fi
               done
               touch "$out"
             '';

@@ -131,6 +131,7 @@ CURATED_PURPOSES: dict[str, str] = {
     "hold-up-evaluate": "Evaluate hold-up execution gate policies for agent tool calls",
     "whip-it": "Agent workflow hook reconciler and enforcement harness",
     "profile-router": "Resolve directory-scoped developer profile identity and AWS environment",
+    "profile": "Show or list developer profiles and run commands with directory-scoped identity",
     "agy-settings-reset": "Reconcile and reset Antigravity user settings from declarative configuration",
     "ava-mcp": "Model Context Protocol server for Ava workspace tools",
     "blender-mcp": "Model Context Protocol server bridging agents to Blender 3D",

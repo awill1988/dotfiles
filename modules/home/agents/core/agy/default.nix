@@ -202,17 +202,28 @@ let
           ${pkgs.coreutils}/bin/mv "$target.tmp" "$target"
         fi
       fi
-      ${
-        if (config.programs.agent-mux.enable or false) then
-          ''exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name agy -- "${cfg.package}/bin/agy" "$@"''
-        else
-          ''exec "${cfg.package}/bin/agy" "$@"''
-      }
+      exec "${cfg.package}/bin/agy" "$@"
     }
 
-    if [ "''${PROFILE_ROUTER_ACTIVE:-0}" = "1" ]; then
-      run_agy "$@"
-    else
+    ${lib.optionalString (config.programs.agent-mux.enable or false) ''
+      if [[ "''${AGENT_LAUNCH_MODE:-}" != "direct" ]]; then
+        if [[ "''${PROFILE_ROUTER_ACTIVE:-0}" != "1" ]]; then
+          ${
+            if config.developer.profileRouter != null then
+              ''"${config.developer.profileRouter}/bin/profile-router" --show-profile >/dev/null''
+            else
+              ''
+                if command -v profile-router >/dev/null 2>&1; then
+                  profile-router --show-profile >/dev/null
+                fi
+              ''
+          }
+        fi
+        exec "${config.programs.agent-mux.package}/bin/agent-mux" exec --name "''${AGENT_MUX_NAME:-agy}" -- "$0" "$@"
+      fi
+    ''}
+
+    if [[ "''${PROFILE_ROUTER_ACTIVE:-0}" != "1" ]]; then
       export PROFILE_ROUTER_ACTIVE=1
       ${
         if config.developer.profileRouter != null then
@@ -221,12 +232,13 @@ let
           ''
             if command -v profile-router >/dev/null 2>&1; then
               exec profile-router "$0" "$@"
-            else
-              run_agy "$@"
             fi
           ''
       }
     fi
+
+    unset PROFILE_ROUTER_ACTIVE
+    run_agy "$@"
   '';
 in
 {
