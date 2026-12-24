@@ -128,10 +128,10 @@ if [[ "$first_run" -eq 1 ]]; then
   bridge_wait=0
   bridge_max=30
   while (( bridge_wait < bridge_max )); do
-    if curl -sf --max-time 1 -X POST -H "Content-Type: application/json" \
-        -d '{}' "http://127.0.0.1:4450/mcp" >/dev/null 2>&1 || \
-       curl -sf --max-time 1 -X POST -H "Content-Type: application/json" \
-        -d '{}' "http://127.0.0.1:4451/mcp" >/dev/null 2>&1; then
+    if curl -sf --max-time 1 -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+        -d '{"jsonrpc":"2.0","method":"ping","id":0}' "http://127.0.0.1:4450/mcp" >/dev/null 2>&1 || \
+       curl -sf --max-time 1 -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+        -d '{"jsonrpc":"2.0","method":"ping","id":0}' "http://127.0.0.1:4451/mcp" >/dev/null 2>&1; then
       break
     fi
     sleep 1

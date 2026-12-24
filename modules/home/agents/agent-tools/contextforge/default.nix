@@ -326,7 +326,11 @@ let
         ]
         [
           "${pkgs.bash}/bin/bash"
-          (lib.makeBinPath [ pkgs.coreutils ])
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.curl
+            pkgs.lsof
+          ])
           "${plugins_dir}"
           config_dir
           data_dir
@@ -601,7 +605,7 @@ in
 
       inbound_protocol_mode = lib.mkOption {
         type = protocol_mode_type;
-        default = "legacy";
+        default = "auto";
         description = "Inbound MCP protocol mode (MCP_INBOUND_PROTOCOL_MODE).";
       };
     };
@@ -798,7 +802,11 @@ in
           StandardOutPath = log_path;
           StandardErrorPath = log_path;
           EnvironmentVariables = {
-            PATH = lib.makeBinPath [ pkgs.coreutils ];
+            PATH = lib.makeBinPath [
+              pkgs.coreutils
+              pkgs.curl
+              pkgs.lsof
+            ];
           };
         };
       }
@@ -814,7 +822,15 @@ in
         ExecStart = "${gateway_script}";
         Restart = "always";
         RestartSec = 5;
-        Environment = [ "PATH=${lib.makeBinPath [ pkgs.coreutils ]}" ];
+        Environment = [
+          "PATH=${
+            lib.makeBinPath [
+              pkgs.coreutils
+              pkgs.curl
+              pkgs.lsof
+            ]
+          }"
+        ];
       };
       Install = {
         WantedBy = [ "default.target" ];
@@ -1007,7 +1023,7 @@ in
       for name, port in bridges:
           try:
               result = subprocess.run(
-                  ["curl", "-sf", "--max-time", "2", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{}", f"http://127.0.0.1:{port}/mcp"],
+                  ["curl", "-sf", "--max-time", "2", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "-d", '{"jsonrpc":"2.0","method":"ping","id":0}', f"http://127.0.0.1:{port}/mcp"],
                   capture_output=True, timeout=5
               )
               status = "healthy" if result.returncode == 0 else "unreachable"
@@ -1271,7 +1287,9 @@ in
                                     ready=0
                                     while IFS= read -r port; do
                                       if curl -sf --max-time 2 -X POST \
-                                          -H "Content-Type: application/json" -d '{}' \
+                                          -H "Content-Type: application/json" \
+                                          -H "Accept: application/json, text/event-stream" \
+                                          -d '{"jsonrpc":"2.0","method":"ping","id":0}' \
                                           "http://127.0.0.1:$port/mcp" >/dev/null 2>&1; then
                                         (( ready++ )) || true
                                       fi

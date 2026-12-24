@@ -38,10 +38,11 @@ for server in data.get("servers", []):
     port = bridge.get("port")
     if not port:
         continue
+    native = "true" if bridge.get("native") else "false"
     name = server.get("name", "unknown")
     command = server.get("command", "")
     args = server.get("args") or []
     env = server.get("env") or {}
     cmd_parts = [command] + args
     env_pairs = " ".join(f"{k}={v}" for k, v in env.items())
-    print(f"{name}\t{' '.join(cmd_parts)}\t{port}\t{env_pairs}")
+    print(f"{name}\t{port}\t{native}\t{' '.join(cmd_parts)}\t{env_pairs}")

@@ -116,9 +116,10 @@ gateway_register = true
 name = "grafana"
 transport = "stdio"
 command = "ava-mcp"
-args = ["exec", "--perimeter", "https://staff.arrofinance.io", "--probe-path", "/ops/grafana/api/health", "--firefox-profile", "arrofinance.com", "--cookie-env", "GRAFANA_EXTRA_HEADERS", "--cookie-format", "json-header", "--unset-env", "GRAFANA_SERVICE_ACCOUNT_TOKEN", "--unset-env", "GRAFANA_API_KEY", "--unset-env", "GRAFANA_USERNAME", "--unset-env", "GRAFANA_PASSWORD", "--", "uvx", "mcp-grafana@2.2.0", "-disable-admin", "-disable-agento11y", "-disable-annotations", "-disable-api", "-disable-asserts", "-disable-assistant", "-disable-athena", "-disable-clickhouse", "-disable-cloudwatch", "-disable-config", "-disable-dashboard", "-disable-elasticsearch", "-disable-examples", "-disable-folder", "-disable-graphite", "-disable-incident", "-disable-influxdb", "-disable-navigation", "-disable-oncall", "-disable-plugin", "-disable-provisioning", "-disable-proxied", "-disable-pyroscope", "-disable-quickwit", "-disable-rendering", "-disable-runpanelquery", "-disable-snapshot", "-disable-snowflake", "-disable-write"]
-env = { GRAFANA_URL = "https://staff.arrofinance.io/ops/grafana", GRAFANA_USAGE_STATS = "disabled", DO_NOT_TRACK = "1" }
-bridge = { port = 4459 }
+args = ["exec", "--watch-cookie", "--perimeter", "https://staff.arrofinance.io", "--probe-path", "/ops/grafana/api/health", "--firefox-profile", "arrofinance.com", "--cookie-env", "GRAFANA_EXTRA_HEADERS", "--cookie-format", "json-header", "--unset-env", "GRAFANA_SERVICE_ACCOUNT_TOKEN", "--unset-env", "GRAFANA_API_KEY", "--unset-env", "GRAFANA_USERNAME", "--unset-env", "GRAFANA_PASSWORD", "--", "uvx", "mcp-grafana@2.2.0", "-transport", "streamable-http", "-address", "127.0.0.1:4459", "-allowed-hosts", "127.0.0.1:4459,localhost:4459,[::1]:4459,127.0.0.1,localhost", "-disable-write", "-disable-admin", "-disable-provisioning", "-disable-annotations", "-disable-incident", "-disable-oncall", "-disable-asserts", "-disable-assistant", "-disable-agento11y", "-disable-api", "-disable-config", "-disable-plugin", "-disable-snapshot", "-disable-rendering", "-disable-examples", "-disable-cloudwatch", "-disable-cloudlogging", "-disable-elasticsearch", "-disable-graphite", "-disable-influxdb", "-disable-quickwit", "-disable-pyroscope", "-disable-sql"]
+env = { GRAFANA_URL = "https://staff.arrofinance.io/ops/grafana", GRAFANA_USAGE_STATS = "disabled", DO_NOT_TRACK = "1", AVA_MCP_AUTO_SIGN_IN = "0" }
+bridge = { port = 4459, native = true }
+gateway_register = true
 [[servers]]
 name = "qgis"
 transport = "stdio"

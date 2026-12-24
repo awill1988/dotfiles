@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797957573,
-        "narHash": "sha256-39VB5gvdvzeCmBgJ0cpo4gCQ1FqWyrTn5pptgPpBnaY=",
+        "lastModified": 1798076675,
+        "narHash": "sha256-j58rX2hizuQrGjfTD2IV+RkA2SeZClb1S5L4j+CpJXA=",
         "owner": "awill1988",
         "repo": "ava-mcp",
-        "rev": "4bc349bb39bcff6cd1ccb00746a7cc0aa58dfb9a",
+        "rev": "eaed4b8a24f502db069b5685984ab9c523fa3c57",
         "type": "github"
       },
       "original": {

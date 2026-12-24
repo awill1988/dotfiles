@@ -95,6 +95,23 @@ class GatewayHelpersTest(unittest.TestCase):
         ):
             self.assertIn(expected, wrapper)
 
+    def test_bridge_supervisor_parses_native_streamable_http_and_avoids_empty_json_probes(self):
+        script = Path(__file__).parent / "scripts" / "bridge-supervisor-parse-toml.py"
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "servers.toml"
+            config.write_text(
+                '[[servers]]\nname="translated"\ntransport="stdio"\ncommand="drawio-mcp"\nbridge={port=4457}\n'
+                '[[servers]]\nname="native-srv"\ntransport="stdio"\ncommand="mcp-grafana"\nargs=["-transport","streamable-http"]\nbridge={port=4459,native=true}\n',
+                encoding="utf-8",
+            )
+            out = subprocess.run([sys.executable, str(script), str(config)], capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(out[0].split("\t"), ["translated", "4457", "false", "drawio-mcp", ""])
+        self.assertEqual(out[1].split("\t"), ["native-srv", "4459", "true", "mcp-grafana -transport streamable-http", ""])
+
+        for tpl in ("bridge-supervisor.sh.tpl", "sync.sh.tpl", "setup.sh.tpl"):
+            text = (Path(__file__).parent / "scripts" / tpl).read_text(encoding="utf-8")
+            self.assertNotIn("-d '{}'", text, f"{tpl} must use valid JSON-RPC 2.0 ping probes instead of '{{}}'")
+
     def test_rendered_gateway_env_enforces_meta_limits_and_privacy(self):
         env_path = os.environ.get("CONTEXTFORGE_GATEWAY_ENV")
         if not env_path:

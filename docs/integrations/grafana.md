@@ -1,161 +1,41 @@
-# Grafana MCP for Claude
+# Grafana MCP via `ava-mcp`
 
-This guide configures the Grafana MCP server for Claude sessions. On Nix-managed machines, `ava-mcp` authenticates against the AWS Verified Access perimeter at `https://staff.arrofinance.io/ops/grafana` using your Google Workspace session cookie (run `ava-mcp login` / `ava-mcp status`), so neither VPN nor a shared Grafana token is required.
+Grafana MCP (`https://staff.arrofinance.io/ops/grafana`) authenticates through the AWS Verified Access (AVA) perimeter using [`github:awill1988/ava-mcp`](https://github.com/awill1988/ava-mcp) and your Google Workspace session cookie — no client VPN daemon or shared static Grafana service-account token is required.
 
-## Required Access
+## Declarative Wiring
 
-- Google Workspace sign-in via AWS Verified Access (`ava-mcp login`) — or VPN access + a Grafana service account token for non-Nix manual setups
-- Claude Code installed and authenticated
-- `uv` installed, which provides `uvx`
+`ava-mcp` is installed via the `ava-mcp` flake input in [`flake.nix`](../../flake.nix) and wired into two pathways:
 
-The Grafana endpoint is:
+1. **`work` profile direct stdio (`claude-secondary`)** — [`userinfo.nix`](../../userinfo.nix) runs `ava-mcp exec` to harvest or refresh `IDCSessionToken` from Firefox (`arrofinance.com` profile) or `~/.config/ava-mcp/session-cookie`, inject `GRAFANA_EXTRA_HEADERS='{"Cookie":"..."}'`, unset conflicting token env vars, and `exec` `uvx mcp-grafana@2.2.0` with read-only observability flags.
+2. **ContextForge HTTP bridge (`port 4459`)** — [`home/config/contextforge/mcp-servers.toml`](../../home/config/contextforge/mcp-servers.toml) runs `ava-mcp exec --watch-cookie` with `AVA_MCP_AUTO_SIGN_IN=0` so background `launchd` never opens unsolicited browser tabs and recycles `mcp-grafana` automatically whenever `~/.config/ava-mcp/session-cookie` rotates or expires.
 
-```bash
-export GRAFANA_URL="https://staff.arrofinance.io/ops/grafana"
-```
+## Day-to-Day Commands
 
-Store the service account token in your shell for the current terminal:
+Inside any `~/projects/arro/*` directory, `work` profile environment defaults (`AVA_MCP_PERIMETER`, `AVA_MCP_PROBE_PATH`, `AVA_MCP_FIREFOX_PROFILE`) are active automatically:
 
 ```bash
-export GRAFANA_SERVICE_ACCOUNT_TOKEN="<token from 1Password>"
+# Check AVA session cookie, matched Firefox profile, and optional Langfuse keys
+ava-mcp status \
+  --basic-check langfuse-staging:/ops/langfuse/api/public/projects \
+  --basic-check langfuse-production:/ops/langfuse/api/public/projects
+
+# Re-authenticate in your matched Firefox profile (foreground or detached)
+ava-mcp login
+ava-mcp login --detach
+
+# Clear saved AVA session cookie (keeps saved *.basic key files)
+ava-mcp logout
 ```
 
-Do not commit the token, paste it into chat, or save it in a project file.
-
-## Install `uv`
-
-macOS with Homebrew:
+After refreshing an expired session, reconcile ContextForge if bridge `4459` is in backoff:
 
 ```bash
-brew install uv
+contextforge-mcp-sync
+mcpgw-bridges
 ```
 
-Other platforms:
+## Troubleshooting
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-Verify `uvx` is available:
-
-```bash
-uvx --version
-```
-
-## VPN and Token Test
-
-Connect to VPN, then run:
-
-```bash
-curl -fsS \
-  -H "Authorization: Bearer ${GRAFANA_SERVICE_ACCOUNT_TOKEN}" \
-  "${GRAFANA_URL}/api/search?type=dash-db&limit=1"
-```
-
-Expected result: JSON output and exit code `0`.
-
-Common failures:
-
-- `could not resolve host`, timeout, or TLS connection failure: VPN or DNS is not connected to the monitoring network.
-- `401` or `403`: the token is missing, expired, copied incorrectly, or lacks Grafana permissions.
-- `404`: confirm `GRAFANA_URL` has no trailing slash and is exactly `https://staff.arrofinance.io/ops/grafana`.
-
-Optional readable check with `jq`:
-
-```bash
-curl -fsS \
-  -H "Authorization: Bearer ${GRAFANA_SERVICE_ACCOUNT_TOKEN}" \
-  "${GRAFANA_URL}/api/search?type=dash-db&limit=1" | jq .
-```
-
-## Add Grafana MCP to Claude Code
-
-Use user scope so the server is available in any Claude session:
-
-```bash
-claude mcp add --scope user \
-  --env GRAFANA_URL="${GRAFANA_URL}" \
-  --env GRAFANA_SERVICE_ACCOUNT_TOKEN="${GRAFANA_SERVICE_ACCOUNT_TOKEN}" \
-  --transport stdio \
-  grafana -- uvx mcp-grafana
-```
-
-Verify Claude registered it:
-
-```bash
-claude mcp get grafana
-claude mcp list
-```
-
-Inside a Claude session, run:
-
-```text
-/mcp
-```
-
-The `grafana` server should show as connected.
-
-## Manual JSON Fallback
-
-If the `claude mcp add` command is unavailable, add this entry to the `mcpServers` object in `~/.claude.json`:
-
-```json
-{
-  "mcpServers": {
-    "grafana": {
-      "command": "uvx",
-      "args": ["mcp-grafana"],
-      "env": {
-        "GRAFANA_URL": "https://staff.arrofinance.io/ops/grafana",
-        "GRAFANA_SERVICE_ACCOUNT_TOKEN": "<token from 1Password>"
-      }
-    }
-  }
-}
-```
-
-If `~/.claude.json` already has other MCP servers, merge only the `grafana` object into the existing `mcpServers` object.
-
-Restart Claude after editing `~/.claude.json`.
-
-## Docker Fallback
-
-Use this if installing `uv` is not an option:
-
-```bash
-claude mcp add --scope user \
-  --env GRAFANA_URL="${GRAFANA_URL}" \
-  --env GRAFANA_SERVICE_ACCOUNT_TOKEN="${GRAFANA_SERVICE_ACCOUNT_TOKEN}" \
-  --transport stdio \
-  grafana -- docker run --rm -i \
-    -e GRAFANA_URL \
-    -e GRAFANA_SERVICE_ACCOUNT_TOKEN \
-    grafana/mcp-grafana -t stdio
-```
-
-## Usage Examples
-
-After `/mcp` shows `grafana` as connected, ask Claude for read-only Grafana work, for example:
-
-```text
-list grafana dashboards related to payments
-```
-
-```text
-show available grafana datasources
-```
-
-```text
-find dashboards with panels querying loki for api errors
-```
-
-## Notes
-
-- Use `GRAFANA_SERVICE_ACCOUNT_TOKEN`; `GRAFANA_API_KEY` is deprecated by upstream `mcp-grafana`.
-- The token should come from 1Password and should not be stored in the repository.
-- The curl test validates both VPN reachability and token authorization before debugging Claude.
-
-## References
-
-- Grafana MCP server: <https://github.com/grafana/mcp-grafana>
-- Claude Code MCP configuration: <https://docs.anthropic.com/en/docs/claude-code/mcp>
+- **`session: expired http 303`**: Your AWS Verified Access `IDCSessionToken` TTL expired. Run `ava-mcp login` (or let an interactive `claude` session trigger background sign-in in Firefox) and complete Google Workspace SSO in the opened tab.
+- **`grafana 4459 unreachable` in `mcpgw-bridges`**: Verify `ava-mcp status` shows `session: valid`, then restart or wait for `com.contextforge.bridge-supervisor` (`launchctl kickstart -k gui/$(id -u)/com.contextforge.bridge-supervisor && contextforge-mcp-sync`).
+- **404 from Grafana API**: Confirm `GRAFANA_URL` has no trailing slash (`https://staff.arrofinance.io/ops/grafana`).

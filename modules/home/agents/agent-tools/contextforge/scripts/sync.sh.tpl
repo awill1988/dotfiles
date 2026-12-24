@@ -105,7 +105,7 @@ probe_mcp_endpoint() {
   local auth_headers_json="$2"
   local -a curl_args
 
-  curl_args=(-sf --max-time 3 -X POST -H "Content-Type: application/json" -d '{}')
+  curl_args=(-sf --max-time 3 -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","method":"ping","id":0}')
   while IFS= read -r header; do
     [[ -n "$header" ]] || continue
     curl_args+=(-H "$header")
@@ -284,7 +284,7 @@ rm -f "$new_reg_marker"
 
   # pre-check: verify bridge is reachable for stdio servers (POST — bridges reject GET)
   if [[ "$transport" == "stdio" && -n "$bridge_url" ]]; then
-    if ! curl -sf --max-time 3 -X POST -H "Content-Type: application/json" -d '{}' "$bridge_url" >/dev/null 2>&1; then
+    if ! curl -sf --max-time 3 -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","method":"ping","id":0}' "$bridge_url" >/dev/null 2>&1; then
       echo "  $name: bridge down ($bridge_url)"
       touch "$bridge_fail_marker"
       continue
@@ -381,7 +381,7 @@ if [[ -f "$uuid_file" ]]; then
 
     if (( gw_tools == 0 )); then
       # only retry if bridge is actually reachable now
-      if curl -sf --max-time 3 -X POST -H "Content-Type: application/json" -d '{}' \
+      if curl -sf --max-time 3 -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","method":"ping","id":0}' \
           "$bridge_url" >/dev/null 2>&1; then
         echo "  $name: retry (0 tools, bridge healthy)"
         gateway_curl -sf --max-time 5 -X DELETE "$gateway_url/v1/gateways/$gw_id" >/dev/null 2>&1 || true

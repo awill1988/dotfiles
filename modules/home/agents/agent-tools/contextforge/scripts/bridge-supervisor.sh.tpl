@@ -107,6 +107,7 @@ declare -A bridge_names
 declare -A bridge_cmds
 declare -A bridge_ports
 declare -A bridge_envs
+declare -A bridge_native
 declare -A fail_counts    # consecutive failures per bridge
 declare -A backoff_secs   # current backoff per bridge
 declare -A last_start     # epoch of last start attempt per bridge
@@ -150,6 +151,7 @@ start_bridge() {
   local cmd="$2"
   local port="$3"
   local env_vars="$4"
+  local native="${5:-false}"
 
   # kill stale process on port (SIGTERM → SIGKILL escalation)
   local stale_pids
@@ -166,9 +168,13 @@ start_bridge() {
     fi
   fi
 
-  echo "bridge supervisor: starting $name on port $port"
+  echo "bridge supervisor: starting $name on port $port (native=$native)"
   local bridge_cmd
-  bridge_cmd="@GATEWAY_PYTHON@ -m mcpgateway.translate --stdio \"$cmd\" --expose-streamable-http --port $port --host 127.0.0.1 --stateless --jsonResponse"
+  if [[ "$native" == "true" ]]; then
+    bridge_cmd="$cmd"
+  else
+    bridge_cmd="@GATEWAY_PYTHON@ -m mcpgateway.translate --stdio \"$cmd\" --expose-streamable-http --port $port --host 127.0.0.1 --stateless --jsonResponse"
+  fi
   if [[ -n "$env_vars" ]]; then
     bridge_cmd="env $env_vars $bridge_cmd"
   fi
@@ -180,17 +186,24 @@ start_bridge() {
   echo "bridge supervisor: $name started (pid ${pids[$name]})"
 }
 
-# readiness check — POST to bridge /mcp endpoint, then perform MCP initialize
-# handshake so the subprocess is ready for subsequent liveness pings.
+# readiness check — send valid JSON-RPC 2.0 ping (never '{}', which fatal-exits
+# strict Go MCP SDK servers), then initialize mcpgateway.translate stdio bridges.
 check_ready() {
   local name="$1"
   local port="$2"
   local elapsed=0
   local base_url="http://127.0.0.1:$port/mcp"
+  local ping_body='{"jsonrpc":"2.0","method":"ping","id":0}'
   while (( elapsed < readiness_timeout )); do
-    if curl -sf --max-time 2 -X POST -H "Content-Type: application/json" -d '{}' "$base_url" >/dev/null 2>&1; then
-      # bridge http layer is up — send mcp initialize handshake so the stdio
-      # subprocess is ready to respond to liveness pings.
+    if curl -sf --max-time 2 -X POST \
+        -H "Content-Type: application/json" \
+        -H "Accept: application/json, text/event-stream" \
+        -d "$ping_body" "$base_url" >/dev/null 2>&1; then
+      if [[ "${bridge_native[$name]:-false}" == "true" ]]; then
+        return 0
+      fi
+      # translate bridge http layer is up — send mcp initialize handshake so the
+      # stdio subprocess is ready to respond to liveness pings.
       local init_body='{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bridge-supervisor","version":"1.0"}},"id":0}'
       local notif_body='{"jsonrpc":"2.0","method":"notifications/initialized"}'
       if curl -sf --max-time 10 -X POST -H "Content-Type: application/json" -d "$init_body" "$base_url" >/dev/null 2>&1; then
@@ -205,18 +218,19 @@ check_ready() {
   return 1
 }
 
-# parse and start all bridges
+# parse and start all bridges (env_vars is last so bash whitespace IFS never shifts columns when empty)
 for entry in "${bridges[@]}"; do
-  IFS=$'\t' read -r name cmd port env_vars <<< "$entry"
+  IFS=$'\t' read -r name port native cmd env_vars <<< "$entry"
   bridge_names[$name]="$name"
   bridge_cmds[$name]="$cmd"
   bridge_ports[$name]="$port"
   bridge_envs[$name]="$env_vars"
+  bridge_native[$name]="${native:-false}"
   fail_counts[$name]=0
   backoff_secs[$name]=$initial_backoff
   stopped[$name]=0
   stopped_at[$name]=0
-  start_bridge "$name" "$cmd" "$port" "$env_vars"
+  start_bridge "$name" "$cmd" "$port" "$env_vars" "${bridge_native[$name]}"
 done
 
 # initial readiness checks (non-blocking — don't hold up the monitor loop)
@@ -249,7 +263,7 @@ while true; do
       fail_counts[$name]=0
       backoff_secs[$name]=$initial_backoff
       liveness_fails[$name]=0
-      start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}"
+      start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}" "${bridge_native[$name]}"
       if check_ready "$name" "${bridge_ports[$name]}"; then
         echo "bridge supervisor: $name ready on port ${bridge_ports[$name]}"
       else
@@ -261,20 +275,19 @@ while true; do
     fi
 
     if kill -0 "${pids[$name]}" 2>/dev/null; then
-      # process alive — but check if its stdio child is still running.
-      # translate stays alive with a dead child, serving 500s on every request.
-      # detect this early: if the bridge process has no children, restart it
-      # immediately instead of waiting for liveness checks.
+      # process alive — for mcpgateway.translate bridges, check if its stdio
+      # child is still running (translate stays alive with a dead child, serving
+      # 500s on every request).
       now="$(date +%s)"
       started="${last_start[$name]:-0}"
-      if (( now - started >= readiness_timeout + 5 )); then
+      if [[ "${bridge_native[$name]:-false}" != "true" ]] && (( now - started >= readiness_timeout + 5 )); then
         bridge_pid="${pids[$name]}"
         if ! pgrep -P "$bridge_pid" >/dev/null 2>&1; then
           echo "bridge supervisor: $name (pid $bridge_pid) has no child process, restarting"
           kill "$bridge_pid" 2>/dev/null || true
           sleep 1
           kill -9 "$bridge_pid" 2>/dev/null || true
-          start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}"
+          start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}" "${bridge_native[$name]}"
           if check_ready "$name" "${bridge_ports[$name]}"; then
             echo "bridge supervisor: $name ready on port ${bridge_ports[$name]}"
             liveness_fails[$name]=0
@@ -300,6 +313,7 @@ while true; do
 
       if ! curl -sf --max-time "$liveness_timeout" -X POST \
           -H "Content-Type: application/json" \
+          -H "Accept: application/json, text/event-stream" \
           -d '{"jsonrpc":"2.0","method":"ping","id":0}' \
           "http://127.0.0.1:$port/mcp" >/dev/null 2>&1; then
         lf="${liveness_fails[$name]:-0}"
@@ -327,7 +341,7 @@ while true; do
         sleep 1
         kill -9 "${pids[$name]}" 2>/dev/null || true
 
-        start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}"
+        start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}" "${bridge_native[$name]}"
         if check_ready "$name" "${bridge_ports[$name]}"; then
           echo "bridge supervisor: $name ready on port $port"
           liveness_fails[$name]=0
@@ -361,7 +375,7 @@ while true; do
       fi
       backoff_secs[$name]=$new_bo
 
-      start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}"
+      start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}" "${bridge_native[$name]}"
 
       # readiness check — reset failure count on success
       if check_ready "$name" "${bridge_ports[$name]}"; then
