@@ -14,21 +14,20 @@ use the linked checkpoint instructions.
 
 ### Work MacBook
 
-Apple silicon; work profile only. Installs user tools without `sudo` or Homebrew.
+Apple silicon; work profile only. Applies system settings and apps.
 
 1. Set `hosts.macbook-work.username` and `homeDirectory` in [`userinfo.nix`](userinfo.nix#L54).
    Check your work identity and paths; supply work credentials and signing key separately.
 2. Build:
 
    ```sh
-   nix build --no-link .#checks.aarch64-darwin.work-profiles
-   nix build .#homeConfigurations.macbook-work.activationPackage --out-link result-work
+   nix build .#darwinConfigurations.macbook-work.system
    ```
 
 3. [Save a checkpoint if updating](docs/profiles.md#save-a-work-mac-checkpoint), then activate:
 
    ```sh
-   ./result-work/activate
+   sudo ./result/sw/bin/darwin-rebuild switch --flake .#macbook-work
    ```
 
 ### Personal MacBook

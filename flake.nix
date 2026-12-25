@@ -264,6 +264,26 @@
             }
           ];
         };
+
+        macbook-work = darwinSystem {
+          system = "aarch64-darwin";
+          modules = nixDarwinCommonModules ++ [
+            ./system/darwin/host-mac.nix
+            {
+              users.primaryUser = {
+                username = primaryUserInfo.hosts.macbook-work.username;
+                fullName = primaryUserInfo.baseline.identity.fullName;
+              };
+              developer = developerFor "macbook-work";
+              home-manager.sharedModules = [
+                {
+                  modules.dev.node.enable = true;
+                  developer = developerFor "macbook-work";
+                }
+              ];
+            }
+          ];
+        };
       };
 
       homeConfigurations = {

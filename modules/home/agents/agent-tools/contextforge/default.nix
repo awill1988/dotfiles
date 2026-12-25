@@ -211,7 +211,7 @@ let
       owner = "nkarasiak";
       repo = "qgis-mcp";
       rev = "main";
-      hash = "sha256-5FdS0vBtztc9pllkKSf6d6gVE3ODG2AKPzczWdy4Mwc=";
+      hash = "sha256-YABZurXW3tvW3K/6sI/vEJEhbsGSWcqmAQG/crWZxC8=";
     }
   }/qgis_mcp_plugin";
 
