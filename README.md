@@ -9,8 +9,11 @@ cd dotfiles
 
 ## Platform activation & permissions
 
-Run from the checkout. Back up existing settings before activation; for updates,
-use the linked checkpoint instructions.
+Run from the checkout. Back up existing settings before activation. For updates,
+use the linked checkpoint instructions. Builds require GitHub SSH access to
+private inputs, including [`peer-sync`](https://github.com/awill1988/peer-sync).
+After activation, follow [Private folder sync](#private-folder-sync) to bring
+files over from another machine.
 
 ### Work MacBook
 
@@ -82,6 +85,64 @@ profile
 
 Work Mac: only `work`. Personal Mac/WSL: `personal`, `work`, `yourmoodai`,
 defaulting to `personal`. See [profile routing and identity checks](docs/profiles.md#local-settings-and-verification).
+
+## Private folder sync
+
+Home Manager installs `peer-sync` on macOS and WSL. **You start each sync
+manually.** Activation opens no port and transfers no files. Both machines
+must be online and the reviewing machine must be able to reach the waiting
+machine on TCP port `27471`. Leave macOS Remote Login off.
+
+### Pair once
+
+1. Activate the same dotfiles revision on both machines. Open a new terminal
+   on each and run `peer-sync --help` as your normal user. On WSL, use the
+   Debian shell.
+2. Make sure each folder exists at the same path under both home directories.
+   An empty folder is fine for new files. For Git projects, clone each repo
+   and check out the same branch on both machines first. Sync skips `.git`
+   but includes uncommitted edits, untracked files and many ignored files.
+3. Run `peer-sync pair` on **both** machines. Paste each public code into the
+   other terminal. Match both fingerprints under `other device` against
+   `this device` on the opposite screen before entering `y`.
+4. Find each machine's private IP on the network they share. Use `ifconfig`
+   on macOS or `ip -brief address` inside WSL. Enter the local address first
+   and the peer's second, without a subnet suffix. Reverse the order on the
+   second machine.
+5. Enter the same folder names on each machine, one per line, relative to
+   `$HOME`. Replace `example` with your own folder name. Press Enter on a
+   blank line to finish.
+
+   ```text
+   .config/example
+   projects/example
+   ```
+
+Keep keys and settings on each device. The default pairing lives in
+`~/.config/peer-sync/default/`. If an address changes, edit `local_ip` on
+that device and `peer_ip` on the other in `peer.json`. Review the
+[exclusions](https://github.com/awill1988/peer-sync#selection-and-recovery)
+before the first sync. Add any extra credential or cache patterns to
+`exclude` on both devices. A project's `.gitignore` does not control sync.
+
+### Run a sync
+
+| Where | Command | What to expect |
+| --- | --- | --- |
+| Newly activated machine | `peer-sync receive` | Wait for `ready`. The listener accepts one paired session and times out after two minutes if unused. |
+| Existing machine | `peer-sync` | Review changes in both directions and resolve conflicts before confirming the transfer. |
+
+The waiting machine can also send files. On the first run, Unison treats
+files found on only one side as new. Later runs can propagate deletions.
+At an action prompt, use `?` for help or `q` to quit. Check the direction
+of each change before answering `y` at `Proceed with propagating updates?`.
+
+Look for `0 skipped, 0 failed`. To verify, repeat the two commands without
+editing any files. Unison should report `Nothing to do`. Use those same two
+commands for future syncs. Pairing survives activation.
+
+If the listener times out, start it again. If only one machine accepts
+incoming connections, run `peer-sync receive` there and review on the other.
 
 ## Reference
 

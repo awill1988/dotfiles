@@ -347,6 +347,27 @@
         "type": "github"
       }
     },
+    "peer-sync": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798163378,
+        "narHash": "sha256-NV/aeQ3ZBX8NlvqqM4f0FWRq0sFZXE0xg9CKQav30e4=",
+        "ref": "trunk",
+        "rev": "ef07dab93fc87ffafeeebf277c320828377dea47",
+        "revCount": 2,
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/peer-sync.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/peer-sync.git"
+      }
+    },
     "prompts": {
       "flake": false,
       "locked": {
@@ -422,6 +443,7 @@
         "mac-ci": "mac-ci",
         "nixpkgs": "nixpkgs_5",
         "nixpkgs-unstable": "nixpkgs-unstable",
+        "peer-sync": "peer-sync",
         "prompts": "prompts",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
