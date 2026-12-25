@@ -244,12 +244,25 @@ UID and GID 470, a restricted privileged Softnet binary and a fixed
 worker command. Only the hybrid operator can invoke that command locally
 without a password as `_macci`. Keep personal credentials on the controller.
 
-Follow the [pinned worker guide](https://github.com/awill1988/mac-ci/blob/2f3a1bbacb0d8c87e2342f166b4c6de4b3c23b3b/README.md)
+Follow the [pinned worker guide](https://github.com/awill1988/mac-ci/blob/743689c6579f8d9eeaf2eda2a3ae13f38e825777/README.md)
 for image requirements and SSH restrictions. From a trusted organization
 checkout, run `mac-ci setup hybrid`, then `mac-ci smoke savior` and
 `mac-ci doctor`. On the second Mac run `mac-ci setup worker` and pin
 its SSH host key. On the controller run `mac-ci enroll ALIAS` and repeat
 the smoke test. Confirm one job only after reviewing its revision.
+
+To sandbox the controller daemon in Docker while reusing the host `_macci`
+`Tart` (`Virtualization.framework` + `Softnet`) worker without installing QEMU
+on the Mac host, run `docker compose up -d --build` from the `mac-ci`
+checkout (`compose.yaml` + `compose.override.yaml`). Populate `.secrets/`
+with `github_token`, `control_token`, a dedicated `worker_ssh_key` restricted
+in `_macci`'s `authorized_keys` to `restrict,command="/run/current-system/sw/bin/mac-ci-worker"`,
+and pinned `worker_known_hosts`. Query and approve delayed jobs over the
+loopback-only control API (`127.0.0.1:9470`) with `mac-ci health`,
+`mac-ci offers`, `mac-ci approve OFFER_ID --sha SHA`, or optionally run
+`mac-ci notify-bridge` on the Mac host for native approval dialogs. For
+isolated `ubuntu-24.04-arm` QEMU guests or hermetic chaos verification, layer
+`compose.qemu.yaml` or `compose.harness.yaml`.
 
 To roll back, drain active jobs with `mac-ci uninstall`, remove the worker
 key, disable the managed helper as described in the guide and revert the
