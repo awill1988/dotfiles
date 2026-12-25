@@ -36,6 +36,11 @@
       flake = false;
     };
 
+    peer-sync = {
+      url = "git+ssh://git@github.com/awill1988/peer-sync.git?ref=trunk";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+    };
+
     ava-mcp = {
       url = "github:awill1988/ava-mcp";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -295,6 +300,7 @@
           extraSpecialArgs.profileInstallation = "work";
           modules = [
             self.homeManagerModules.home-developer-profiles
+            self.homeManagerModules.home-peer-sync
             ./modules/home/upgrade-registry.nix
             ./modules/home/agents/agent-tools/contextforge
             ./home/work-mac.nix
@@ -550,6 +556,7 @@
         # Security & Identity
         home-security-gpg = import ./modules/home/security/gpg;
         home-security-ssh = import ./modules/home/security/ssh;
+        home-peer-sync = inputs.peer-sync.homeManagerModules.default;
         home-security-smartcard = import ./modules/home/security/smartcard;
         home-security-credentials = import ./modules/home/security/credentials;
         home-security-audit = import ./modules/home/security/audit;
