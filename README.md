@@ -125,6 +125,25 @@ that device and `peer_ip` on the other in `peer.json`. Review the
 before the first sync. Add any extra credential or cache patterns to
 `exclude` on both devices. A project's `.gitignore` does not control sync.
 
+### Project history
+
+If the default pairing includes the work projects folder from
+[`userinfo.nix`](userinfo.nix#L86), the same sync includes all projects in
+the `claude-secondary` profile. Both machines need this version. Existing
+pairings keep their keys and Unison history.
+
+Under `~/.config/claude-secondary/projects/<project>/`, the selection adds
+`memory/*.md`, `<session-uuid>.jsonl` and
+`<session-uuid>/subagents/agent-*.jsonl`. Credentials files, caches,
+settings and separate tool results stay local. **Transcripts may contain
+secrets and inline tool output.** They transfer without redaction.
+Close active sessions first and review deletions from automatic cleanup.
+Use the same absolute project paths on both Macs.
+
+For a one-time run before activation, use `nix run .#peer-sync` from the
+updated checkout on the reviewing Mac and `nix run .#peer-sync -- receive`
+on the waiting Mac. After activation, use the commands below.
+
 ### Run a sync
 
 | Where | Command | What to expect |

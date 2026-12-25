@@ -556,7 +556,11 @@
         # Security & Identity
         home-security-gpg = import ./modules/home/security/gpg;
         home-security-ssh = import ./modules/home/security/ssh;
-        home-peer-sync = inputs.peer-sync.homeManagerModules.default;
+        home-peer-sync =
+          { pkgs, ... }:
+          {
+            home.packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.peer-sync ];
+          };
         home-security-smartcard = import ./modules/home/security/smartcard;
         home-security-credentials = import ./modules/home/security/credentials;
         home-security-audit = import ./modules/home/security/audit;
@@ -681,8 +685,18 @@
             inherit system;
             inherit (nixpkgsConfig) config overlays;
           };
+          work = primaryUserInfo.profiles.work;
+          homeRelative = inputs.nixpkgs.lib.removePrefix "~/";
+          history.default = {
+            folder = homeRelative (builtins.head work.pathPrefixes);
+            directory = homeRelative work.agents.claude.configDir;
+          };
         in
         {
+          peer-sync = pkgs.writeShellScriptBin "peer-sync" ''
+            export PEER_SYNC_HISTORY=${pkgs.lib.escapeShellArg (builtins.toJSON history)}
+            exec ${inputs.peer-sync.packages.${system}.default}/bin/peer-sync "$@"
+          '';
           savior =
             if system == "aarch64-darwin" then
               self.darwinConfigurations.macbook-personal.config.home-manager.users.${primaryUserInfo.hosts.macbook-personal.username}.programs.savior.package

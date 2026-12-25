@@ -354,11 +354,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798163378,
-        "narHash": "sha256-NV/aeQ3ZBX8NlvqqM4f0FWRq0sFZXE0xg9CKQav30e4=",
+        "lastModified": 1798174573,
+        "narHash": "sha256-KZe/VTD2P545Y64Rgp0TxNCrj+8Sk5ghpnNZypejW5Y=",
         "ref": "trunk",
-        "rev": "ef07dab93fc87ffafeeebf277c320828377dea47",
-        "revCount": 2,
+        "rev": "1f8ff3da306ca2a70efe592dd796cad669c8d6ec",
+        "revCount": 3,
         "type": "git",
         "url": "ssh://git@github.com/awill1988/peer-sync.git"
       },
