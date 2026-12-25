@@ -99,9 +99,11 @@ machine on TCP port `27471`. Leave macOS Remote Login off.
    on each and run `peer-sync --help` as your normal user. On WSL, use the
    Debian shell.
 2. Make sure each folder exists at the same path under both home directories.
-   An empty folder is fine for new files. For Git projects, clone each repo
-   and check out the same branch on both machines first. Sync skips `.git`
-   but includes uncommitted edits, untracked files and many ignored files.
+   An empty folder is fine for new files. Use Git separately for repositories.
+   If either Mac has a checkout, linked worktree, submodule or bare repository,
+   both Macs skip the entire corresponding tree, including uncommitted work.
+   Ordinary files alongside repositories still sync. Update both peers before
+   syncing and keep checkout locations stable during the review.
 3. Run `peer-sync pair` on **both** machines. Paste each public code into the
    other terminal. Match both fingerprints under `other device` against
    `this device` on the opposite screen before entering `y`.
