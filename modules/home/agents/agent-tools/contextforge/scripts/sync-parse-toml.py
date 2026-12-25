@@ -3,6 +3,8 @@ import os
 import re
 import sys
 
+from server_env import resolve
+
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -43,27 +45,16 @@ def current_platforms():
 available_platforms = current_platforms()
 
 
-def expand_value(value, missing):
+def referenced_names(value):
     if isinstance(value, str):
-        for match in pattern.findall(value):
-            env_name = match[0] or match[1]
-            if not os.environ.get(env_name):
-                missing.add(env_name)
-        return os.path.expandvars(value)
-    if isinstance(value, dict):
-        return {key: expand_value(val, missing) for key, val in value.items()}
-    if isinstance(value, list):
-        return [expand_value(val, missing) for val in value]
-    return value
-
-
-def expand_headers(headers, missing):
-    if not isinstance(headers, dict):
-        return {}, missing
-    resolved = {}
-    for key, value in headers.items():
-        resolved[key] = expand_value(value, missing)
-    return resolved, missing
+        for match in pattern.finditer(value):
+            yield match[1] or match[2]
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from referenced_names(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from referenced_names(item)
 
 
 data = read_toml(config_path)
@@ -86,39 +77,17 @@ for item in servers:
         continue
     transport = (item.get("transport") or "http").lower()
     url = item.get("url")
-    missing = set()
-    headers, _ = expand_headers(item.get("headers", {}), missing)
-    auth_headers = []
-    auth_headers_raw = item.get("auth_headers")
-    if isinstance(auth_headers_raw, list):
-        for entry in auth_headers_raw:
-            if not isinstance(entry, dict):
-                continue
-            key = entry.get("key")
-            if key is None:
-                continue
-            value = expand_value(entry.get("value", ""), missing)
-            auth_headers.append(
-                {
-                    "key": str(key),
-                    "value": "" if value is None else str(value),
-                }
-            )
-    elif headers:
-        for key in sorted(headers.keys()):
-            value = headers[key]
-            auth_headers.append(
-                {
-                    "key": str(key),
-                    "value": "" if value is None else str(value),
-                }
-            )
-
+    values, missing_env = resolve(config_path, item)
+    headers = item.get("headers", {})
+    auth_headers = item.get("auth_headers") or [
+        {"key": key, "value": value} for key, value in headers.items()
+    ]
     oauth_config = item.get("oauth_config") or {}
-    if isinstance(oauth_config, dict):
-        oauth_config = expand_value(oauth_config, missing)
-    else:
-        oauth_config = {}
+    # Keep unresolved references in the inventory. Only the management
+    # process expands credentials immediately before sending a request.
+    settings = {**os.environ, **values}
+    missing = {var for var in referenced_names([auth_headers, oauth_config])
+               if not settings.get(var, "").strip()}
 
     auth_type = item.get("auth_type")
     if not auth_type:
@@ -164,6 +133,7 @@ for item in servers:
             "gateway_transport": gateway_transport,
             "url": url,
             "headers": headers,
+            "missing_env": missing_env,
             "missing_headers": sorted(missing),
             "auth_type": auth_type,
             "auth_headers": auth_headers,

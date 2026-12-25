@@ -30,7 +30,27 @@ class ProfileRuntimeTest(unittest.TestCase):
             calls = []
 
             class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if "id" not in message:
+                        self.send_response(202)
+                        self.end_headers()
+                        return
+                    result = {
+                        "initialize": {"protocolVersion": message.get("params", {}).get("protocolVersion"),
+                                       "capabilities": {"tools": {}}, "serverInfo": {"name": "sample", "version": "1"}},
+                        "tools/list": {"tools": [{"name": "sample-read", "inputSchema": {"type": "object"}}]},
+                    }.get(message["method"], {})
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode())
+
                 def do_GET(self):
+                    if self.path == "/mcp":
+                        self.send_response(405)
+                        self.end_headers()
+                        return
                     calls.append(self.path)
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -140,6 +160,40 @@ class ProfileRuntimeTest(unittest.TestCase):
                             request("GET", path, None, personal["token"])
                         self.assertEqual(failure.exception.code, 403)
                         failure.exception.close()
+                    sys.path.insert(0, str(ROOT / "scripts"))
+                    self.addCleanup(sys.path.pop, 0)
+                    from gateway_sync import adjust, endpoint_identity, tag_name
+
+                    entry = {"name": "sample", "transport": "stdio", "gateway_transport": "STREAMABLEHTTP",
+                             "bridge_url": f"http://127.0.0.1:{upstream.server_port}/mcp",
+                             "missing_env": [], "missing_headers": [], "passthrough_headers": []}
+
+                    def sample_gateway():
+                        return next(g for g in list_resources(base_url, "gateways", admin) if g["name"] == "sample")
+
+                    def sample_tools():
+                        return [t for t in list_resources(base_url, "tools", admin) if t.get("gatewayId") == original_id]
+
+                    adjust(request, entry, None, {}, "sync")
+                    original_id = sample_gateway()["id"]
+                    local = entry["bridge_url"].replace("127.0.0.1", "localhost")
+                    self.assertEqual(endpoint_identity(local), endpoint_identity(entry["bridge_url"]))
+                    self.assertNotEqual(endpoint_identity(local), endpoint_identity(local + "/different"))
+                    self.assertTrue(sample_tools())
+                    entry["missing_env"] = ["SAMPLE_KEY"]
+                    adjust(request, entry, sample_gateway(), {}, "sync")
+                    disabled = sample_gateway()
+                    self.assertFalse(disabled["enabled"])
+                    self.assertIn("missing-config", [tag_name(t) for t in disabled["tags"]])
+                    self.assertEqual(sample_tools(), [])
+                    entry["missing_env"] = []
+                    adjust(request, entry, disabled, {}, "sync")
+                    self.assertEqual(sample_gateway()["id"], original_id)
+                    self.assertTrue(sample_gateway()["enabled"])
+                    self.assertTrue(sample_tools())
+                    adjust(request, entry, sample_gateway(), {}, "disable")
+                    adjust(request, entry, sample_gateway(), {}, "sync")
+                    self.assertFalse(sample_gateway()["enabled"])
                 finally:
                     gateway.terminate()
                     try:

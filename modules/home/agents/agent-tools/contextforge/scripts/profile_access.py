@@ -39,11 +39,11 @@ def tool_ids_for_profile(config, gateways, tools, profile):
         server["name"] for server in config.get("servers", [])
         if profile in server.get("profiles", [profile])
     }
-    allowed_gateways = {gateway["id"] for gateway in gateways if gateway["name"] in allowed_names}
+    allowed_gateways = {gateway["id"] for gateway in gateways if gateway["name"] in allowed_names and gateway.get("enabled", True)}
     patterns = config.get("exclude_tools", [])
     return sorted({
         tool["id"] for tool in tools
-        if tool.get("gatewayId", tool.get("gateway_id")) in allowed_gateways
+        if tool.get("enabled", True) and tool.get("gatewayId", tool.get("gateway_id")) in allowed_gateways
         and not any(fnmatch.fnmatch(tool["name"], pattern) for pattern in patterns)
     })
 

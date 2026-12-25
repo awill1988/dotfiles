@@ -69,9 +69,45 @@ class GatewayHelpersTest(unittest.TestCase):
             config = Path(directory) / "servers.toml"
             output = Path(directory) / "servers.json"
             config.write_text('[[servers]]\nname="fixture"\nurl="https://example.com/mcp"\nheaders={Authorization="Bearer $TEST_TOKEN"}\n')
-            for environment in ({}, {"TEST_TOKEN": ""}):
+            for environment in ({}, {"TEST_TOKEN": ""}, {"TEST_TOKEN": "   "}):
                 subprocess.run([sys.executable, str(script), str(config), str(output)], env=environment, check=True)
                 self.assertEqual(json.loads(output.read_text())[0]["missing_headers"], ["TEST_TOKEN"])
+
+    def test_private_server_settings_never_enter_inventory_or_supervisor_arguments(self):
+        scripts = Path(__file__).parent / "scripts"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, output = root / "servers.toml", root / "inventory.json"
+            config.write_text('[[servers]]\nname="sample"\ntransport="stdio"\ncommand="python3"\n'
+                              'args=["-c", "import os; print(len(os.environ[\'TEST_TOKEN\']))"]\n'
+                              'required_env=["TEST_TOKEN"]\nbridge={port=4567}\n'
+                              '[[servers]]\nname="other"\ntransport="http"\n'
+                              'headers={ Authorization="Bearer $OTHER_TOKEN" }\n')
+            profiles = root / "profiles.json"
+            profiles.write_text('["personal"]')
+            environment = {"PATH": os.environ["PATH"], "OTHER_TOKEN": "private-header"}
+            bridge = [sys.executable, str(scripts / "bridge-supervisor-parse-toml.py"), str(config), str(profiles)]
+            settings = root / "servers" / "sample.env"
+            settings.parent.mkdir()
+            inventory = [sys.executable, str(scripts / "sync-parse-toml.py"), str(config), str(output)]
+            for value, mode in ((None, 0o600), ("", 0o600), ("    ", 0o600), ("private-value", 0o644),
+                                ("private-value", 0o600)):
+                if value is not None:
+                    settings.write_text(f"TEST_TOKEN={value}\n")
+                    settings.chmod(mode)
+                subprocess.run(inventory, env=environment, check=True)
+                expected = [] if value == "private-value" and mode == 0o600 else ["TEST_TOKEN"]
+                self.assertEqual(json.loads(output.read_text())[1]["missing_env"], expected)
+                revisions = subprocess.check_output(bridge + ["revisions"], text=True, env=environment)
+                self.assertEqual("missing" in revisions, bool(expected))
+                arguments = subprocess.check_output(bridge, text=True, env=environment)
+                for secret in ("private-header", "private-value"):
+                    self.assertNotIn(secret, output.read_text() + arguments + revisions)
+            import shlex
+            launch = shlex.split(arguments.split("\t")[3])
+            self.assertEqual(subprocess.check_output(launch, text=True, env=environment).strip(), "13")
+            settings.write_text("TEST_TOKEN=\n")
+            self.assertNotEqual(subprocess.run(launch, env=environment).returncode, 0)
 
     def test_secret_initialization_preserves_identity_and_permissions(self):
         initialize = load_script("init-secrets").initialize

@@ -50,28 +50,11 @@ else
   echo "gateway token already exists: $token_file"
 fi
 
-gateway_curl() {
-  command curl -H "Authorization: Bearer $(cat "$token_file")" "$@"
-}
-
 # Profile virtual servers and scoped credentials are reconciled by sync.
 first_run=1
 if [[ -d "@DATA_DIR@/profiles" ]]; then
   first_run=0
 fi
-
-# source secrets so env var expansion in headers works (CONTEXT7_API_KEY, etc.)
-# load ~/.env first (user-level secrets), then bridge env (overrides)
-for env_file in "$HOME/.env" "@CONFIG_DIR@/mcpgw-bridge.env"; do
-  if [[ -f "$env_file" ]]; then
-    set -a
-    set +u
-    # shellcheck disable=SC1090
-    . "$env_file"
-    set -u
-    set +a
-  fi
-done
 
 # sync mcp servers with gateway (registers http + bridged servers)
 export PATH="@SYNC_PATH@:$PATH"

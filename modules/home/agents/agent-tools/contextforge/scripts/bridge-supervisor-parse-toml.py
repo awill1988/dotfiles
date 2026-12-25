@@ -2,6 +2,9 @@ import json
 import os
 import shlex
 import sys
+from pathlib import Path
+
+from server_env import requirements, resolve, settings_path
 
 try:
     import tomllib
@@ -49,6 +52,26 @@ for server in data.get("servers", []):
     name = server.get("name", "unknown")
     command = server.get("command", "")
     args = server.get("args") or []
+    if requirements(server):
+        path = settings_path(config_path, name)
+        _, missing = resolve(config_path, server)
+        if len(sys.argv) > 3 and sys.argv[3] == "revisions":
+            if missing:
+                revision = "missing"
+            else:
+                try:
+                    revision = str(path.stat().st_ctime_ns)
+                except FileNotFoundError:
+                    revision = "inherited"
+            print(f"{name}\t{revision}")
+            continue
+        # Read credentials inside the child, after translation. Never embed
+        # the settings in the process arguments or the supervisor log.
+        command = shlex.join([sys.executable, str(Path(__file__).with_name("server_env.py")), config_path, name])
+        print(f"{name}\t{port}\t{native}\t{command}\t")
+        continue
+    if len(sys.argv) > 3:
+        continue
     env = server.get("env") or {}
     cmd_parts = [os.path.expanduser(os.path.expandvars(part)) for part in [command] + args]
     env_pairs = " ".join(f"{key}={shlex.quote(os.path.expandvars(value))}" for key, value in env.items())

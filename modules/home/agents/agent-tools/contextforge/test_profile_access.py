@@ -34,6 +34,9 @@ class ProfileAccessTest(unittest.TestCase):
         ports = [server["bridge"]["port"] for server in servers if "port" in server.get("bridge", {})]
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(ports), len(set(ports)))
+        router = next(server for server in servers if server["name"] == "opnsense")
+        self.assertEqual(router["profiles"], ["personal"])
+        self.assertEqual(set(router["required_env"]), {"OPNSENSE_HOST", "OPNSENSE_API_KEY", "OPNSENSE_API_SECRET"})
         for name in ("grafana", "langfuse-staging", "langfuse-production", "temporal", "snowflake", "postgres"):
             server = next(server for server in servers if server["name"] == name)
             self.assertEqual(server["profiles"], ["work"])

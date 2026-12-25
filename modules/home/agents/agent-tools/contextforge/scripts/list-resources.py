@@ -12,6 +12,9 @@ def list_resources(base_url, collection, token, open_url=urlopen):
     seen = set()
     while True:
         query = {"include_pagination": "true", "limit": 100}
+        if collection == "gateways":
+            # Inactive registrations retain their ID and profile ownership.
+            query["include_inactive"] = "true"
         if cursor:
             query["cursor"] = cursor
         request = Request(

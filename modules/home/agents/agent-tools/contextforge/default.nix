@@ -38,6 +38,7 @@ let
         "HOST=${cfg.host}"
         "PORT=${toString cfg.port}"
         "DATABASE_URL=sqlite:///${db_path}"
+        "MCPGATEWAY_CATALOG_FILE=${data_dir}/mcp-catalog.json"
         "MCPGATEWAY_UI_ENABLED=${lib.boolToString cfg.ui_enabled}"
         "MCPGATEWAY_ADMIN_API_ENABLED=${lib.boolToString cfg.admin_api_enabled}"
         "LOG_LEVEL=${cfg.log_level}"
@@ -223,17 +224,13 @@ let
 
   # --- python helper derivations ---
 
-  bridge_supervisor_parse_toml_py = pkgs.writeText "bridge-supervisor-parse-toml.py" (
-    builtins.readFile ./scripts/bridge-supervisor-parse-toml.py
-  );
+  bridge_supervisor_parse_toml_py = "${./scripts}/bridge-supervisor-parse-toml.py";
 
   setup_generate_token_py = pkgs.writeText "setup-generate-token.py" (
     builtins.readFile ./scripts/setup-generate-token.py
   );
 
-  sync_parse_toml_py = pkgs.writeText "sync-parse-toml.py" (
-    builtins.readFile ./scripts/sync-parse-toml.py
-  );
+  sync_parse_toml_py = "${./scripts}/sync-parse-toml.py";
 
   postgres_mcp_py = pkgs.writeText "postgres-mcp.py" (builtins.readFile ./scripts/postgres_mcp.py);
   postgres_mcp_python = pkgs.python3.withPackages (ps: [
@@ -421,12 +418,10 @@ let
           "@PATH@"
           "@CONFIG_DIR@"
           "@GATEWAY_URL@"
-          "@JQ@"
           "@DATA_DIR@"
           "@PARSE_TOML_PY@"
-          "@LIST_RESOURCES_PY@"
           "@GATEWAY_PYTHON@"
-          "@PROFILE_ACCESS_PY@"
+          "@SYNC_PY@"
           "@PROFILES_JSON@"
         ]
         [
@@ -439,12 +434,10 @@ let
           ])
           config_dir
           "http://${cfg.host}:${toString cfg.port}"
-          "${pkgs.jq}/bin/jq"
           data_dir
           "${sync_parse_toml_py}"
-          "${./scripts/list-resources.py}"
           "${gateway_venv}/bin/python"
-          "${./scripts}/profile_access.py"
+          "${./scripts}/gateway_sync.py"
           "${profile_names}"
         ]
         (builtins.readFile ./scripts/sync.sh.tpl);
@@ -744,18 +737,24 @@ in
     # macOS Background Activity display). must run before setupLaunchAgents so
     # the executables exist when launchd first loads the plists.
     home.activation.contextforge_wrappers = lib.mkIf is_darwin (
-      lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "linkGeneration" "contextforge_setup" ] ''
-        mkdir -p "${libexec_dir}"
-        for pair in \
-          "contextforge-gateway:${gateway_script}" \
-          "contextforge-bridge-supervisor:${bridge_supervisor_script}" \
-          "contextforge-setup:${setup_script}"; do
-          name="''${pair%%:*}"
-          target="''${pair#*:}"
-          printf '#!/bin/bash\nexec "%s" "$@"\n' "$target" > "${libexec_dir}/$name"
-          chmod +x "${libexec_dir}/$name"
-        done
-      ''
+      lib.hm.dag.entryBetween
+        [ "setupLaunchAgents" ]
+        [
+          "linkGeneration"
+          "contextforge_setup"
+        ]
+        ''
+          mkdir -p "${libexec_dir}"
+          for pair in \
+            "contextforge-gateway:${gateway_script}" \
+            "contextforge-bridge-supervisor:${bridge_supervisor_script}" \
+            "contextforge-setup:${setup_script}"; do
+            name="''${pair%%:*}"
+            target="''${pair#*:}"
+            printf '#!/bin/bash\nexec "%s" "$@"\n' "$target" > "${libexec_dir}/$name"
+            chmod +x "${libexec_dir}/$name"
+          done
+        ''
     );
 
     # 3a. activation: create dirs + prune old logs (darwin only — linux uses journald)
@@ -1033,6 +1032,12 @@ in
       with open(config_path, "rb") as f:
           data = tomllib.load(f)
 
+      import json
+      from pathlib import Path
+      inventory_file = Path(config_path).with_suffix(".json")
+      inventory = None
+      if inventory_file.exists():
+          inventory = {s["name"]: s for s in json.loads(inventory_file.read_text())}
       bridges = []
       for server in data.get("servers", []):
           if not isinstance(server, dict):
@@ -1045,6 +1050,8 @@ in
           if not port:
               continue
           name = server.get("name", "unknown")
+          if inventory is not None and name not in inventory:
+              continue
           bridges.append((name, port))
 
       if not bridges:
@@ -1054,6 +1061,11 @@ in
       print(f"{'name':<20} {'port':<8} {'status'}")
       print("-" * 40)
       for name, port in bridges:
+          entry = (inventory or {}).get(name, {})
+          missing = entry.get("missing_env", []) + entry.get("missing_headers", [])
+          if missing:
+              print(f"{name:<20} {port:<8} inactive (missing {', '.join(missing)})")
+              continue
           try:
               result = subprocess.run(
                   ["curl", "-sf", "--max-time", "2", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream", "-d", '{"jsonrpc":"2.0","method":"ping","id":0}', f"http://127.0.0.1:{port}/mcp"],
@@ -1066,76 +1078,12 @@ in
       PYBRIDGE
                               }
 
-                              # enable an mcp server dynamically in contextforge gateway
                               function mcpgw-enable() {
-                                local name="''${1:-}"
-                                if [[ -z "$name" ]]; then
-                                  echo "usage: mcpgw-enable <server-name>" >&2
-                                  return 1
-                                fi
-                                local url="http://${cfg.host}:${toString cfg.port}"
-                                python3 - "$url" "$name" "${config_dir}/mcp-servers.toml" <<'PYENABLE'
-      import sys, json, urllib.request, tomllib
-      from pathlib import Path
-
-      url, target_name, config_path = sys.argv[1], sys.argv[2], sys.argv[3]
-      auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
-      with open(config_path, "rb") as f:
-          data = tomllib.load(f)
-
-      server = next((s for s in data.get("servers", []) if isinstance(s, dict) and s.get("name") == target_name), None)
-      if not server:
-          print(f"error: server '{target_name}' not found in mcp-servers.toml", file=sys.stderr)
-          sys.exit(1)
-
-      port = (server.get("bridge") or {}).get("port")
-      server_url = f"http://127.0.0.1:{port}/mcp" if port else server.get("url")
-      transport = "STREAMABLEHTTP" if port else (server.get("transport") or "HTTP").upper()
-
-      payload = {"name": target_name, "url": server_url, "transport": transport}
-      req = urllib.request.Request(f"{url}/v1/gateways", data=json.dumps(payload).encode(), headers={**auth, "Content-Type": "application/json"})
-      try:
-          with urllib.request.urlopen(req) as resp:
-              print(f"==> enabled server '{target_name}' in contextforge gateway (status {resp.status})")
-      except urllib.error.HTTPError as e:
-          if e.code == 409:
-              print(f"==> server '{target_name}' is already enabled")
-          else:
-              print(f"error: failed to enable server '{target_name}': {e}", file=sys.stderr)
-              sys.exit(1)
-      PYENABLE
+                                contextforge-mcp-sync --enable "$@"
                               }
 
-                              # disable an mcp server dynamically in contextforge gateway
                               function mcpgw-disable() {
-                                local name="''${1:-}"
-                                if [[ -z "$name" ]]; then
-                                  echo "usage: mcpgw-disable <server-name>" >&2
-                                  return 1
-                                fi
-                                local url="http://${cfg.host}:${toString cfg.port}"
-                                python3 - "$url" "$name" <<'PYDISABLE'
-      import sys, json, urllib.request
-      from pathlib import Path
-
-      url, target_name = sys.argv[1], sys.argv[2]
-      auth = {"Authorization": "Bearer " + Path("${data_dir}/gateway-token").read_text().strip()}
-      try:
-          with urllib.request.urlopen(urllib.request.Request(f"{url}/v1/gateways?limit=0", headers=auth)) as resp:
-              payload = json.loads(resp.read().decode())
-          gateways = payload.get("gateways", []) if isinstance(payload, dict) else payload
-          target = next((g for g in gateways if g.get("name") == target_name), None)
-          if not target:
-              print(f"==> server '{target_name}' is not currently active in gateway")
-              sys.exit(0)
-          gw_id = target["id"]
-          req = urllib.request.Request(f"{url}/v1/gateways/{gw_id}", method="DELETE", headers=auth)
-          with urllib.request.urlopen(req) as resp:
-              print(f"==> disabled/removed server '{target_name}' from contextforge gateway")
-      except Exception as e:
-          print(f"error: failed to disable server '{target_name}': {e}", file=sys.stderr)
-          sys.exit(1)
-      PYDISABLE
+                                contextforge-mcp-sync --disable "$@"
                               }
 
                               # contextforge diagnostics (redacted settings, versions, health, recent rejections)

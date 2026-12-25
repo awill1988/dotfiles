@@ -43,10 +43,13 @@ gateway_register = true
 
 [[servers]]
 name = "opnsense"
+profiles = ["personal"]
+required_env = ["OPNSENSE_HOST", "OPNSENSE_API_KEY", "OPNSENSE_API_SECRET"]
 transport = "stdio"
 command = "npx"
-args = ["--yes", "opnsense-mcp-server@latest"]
-env = { OPNSENSE_SSH_HOST = "$OPNSENSE_SSH_HOST", OPNSENSE_SSH_PORT = "$OPNSENSE_SSH_PORT", OPNSENSE_SSH_USERNAME = "$OPNSENSE_SSH_USERNAME", OPNSENSE_SSH_KEY_PATH = "$OPNSENSE_SSH_KEY_PATH" }
+args = ["--yes", "--prefer-offline", "opnsense-mcp-server@0.11.0"]
+# Prefer the signed macOS Node installation for local router access.
+env = { PATH = "/usr/local/bin:$PATH" }
 bridge = { port = 4452 }
 gateway_register = true
 
@@ -186,6 +189,7 @@ gateway_register = true
 [[servers]]
 name = "snowflake"
 profiles = ["work"]
+required_env = ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD"]
 transport = "stdio"
 command = "uvx"
 args = ["snowflake-labs-mcp", "--service-config-file", "~/.config/mcp/snowflake-mcp-config.yaml"]

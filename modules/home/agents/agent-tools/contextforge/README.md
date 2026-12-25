@@ -143,6 +143,7 @@ Field reference:
 | `command` | string | — | stdio command (e.g. `uvx`, `npx`) |
 | `args` | list | `[]` | stdio command arguments |
 | `env` | table | `{}` | extra env vars for stdio servers |
+| `required_env` | list of names | `[]` | require each value to be present and nonblank before starting or enabling the server |
 | `platforms` | list | all platforms | hosts that may start and register the server (`linux`, `darwin`, or `wsl`) |
 | `profiles` | list | all installed profiles | developer profiles permitted to access this gateway's tools |
 | `bridge.port` | int | — | HTTP bridge port (auto-derives URL as `http://127.0.0.1:{port}/mcp`) |
@@ -155,7 +156,9 @@ Top-level (outside `[[servers]]`):
 |-------|------|---------|-------------|
 | `exclude_tools` | list of strings | `[]` | glob patterns for tools to hide from the virtual server |
 
-Headers support env var expansion: `$VAR` and `${VAR}`. Servers with unresolvable env vars are skipped during gateway registration but still appear in the JSON inventory with a `missing_headers` list.
+Header and OAuth settings support `$VAR` and `${VAR}` references. The local
+inventory records unresolved references and the names of missing settings
+in `missing_headers` and `missing_env`. Keep literal secrets out of TOML.
 
 ### Tool policy
 
@@ -204,21 +207,56 @@ Current assignments:
 | 4467 | snowflake |
 | 4468 | temporal |
 
-### Bridge secrets
+### Server settings
 
-Env vars needed by bridged servers (slack tokens, opnsense keys, etc.) go in:
+For a server with `required_env`, keep credentials in a private file at
+`~/.config/contextforge/servers/<name>.env`. A dedicated file supplies the
+entire set of required values. When the file is absent, the server uses
+the service environment. Interactive shell exports do not update launchd.
 
+For example, `opnsense` belongs to the personal profile. Create the file
+once and edit it locally. Use an HTTPS address with a trusted certificate.
+
+```sh
+mkdir -p -m 700 ~/.config/contextforge/servers
+(umask 077 && touch ~/.config/contextforge/servers/opnsense.env)
+chmod 600 ~/.config/contextforge/servers/opnsense.env
+"${EDITOR:-vi}" ~/.config/contextforge/servers/opnsense.env
 ```
-~/.config/contextforge/mcpgw-bridge.env
+
+Use one literal assignment per line. Omit shell quotes and `export`.
+Replace all three example values. Blank lines and comments are allowed.
+
+```dotenv
+OPNSENSE_HOST=https://router.example
+OPNSENSE_API_KEY=
+OPNSENSE_API_SECRET=
 ```
 
-This file is sourced by the bridge supervisor at startup. It is **not** managed by nix (stays out of the nix store). Format is standard shell:
+The supervisor watches for private file changes. It stops a bridge when
+settings disappear and starts it again when the file is ready. Shared
+settings in `~/.config/contextforge/mcpgw-bridge.env` are sourced as shell
+at service startup and can reach other bridges. Restart the supervisor
+after editing that shared file.
 
-```bash
-SLACK_BOT_TOKEN=xoxb-...
-SLACK_TEAM_ID=T...
-OPNSENSE_SSH_HOST=10.0.0.1
-```
+### Gateway availability
+
+Run `contextforge-mcp-sync --reconcile` for an immediate check, then
+`mcpgw-bridges`. The setup service also reconciles periodically.
+In the ContextForge admin UI, select **MCP Servers & Federated Gateways**
+and **Show Inactive**.
+
+| Condition | Result |
+| --- | --- |
+| Missing settings before registration | The catalog lists the server and the missing variable names. |
+| Missing settings after registration | The gateway becomes inactive with the `missing-config` tag. Its tools leave profile views. |
+| Configuration restored | Sync reactivates a gateway it disabled. The gateway ID stays the same. |
+| Manually disabled | Sync leaves the gateway inactive until you explicitly enable it. |
+| Configured but unreachable | ContextForge reports reachability separately. Check connectivity and authentication. |
+
+The catalog and sync output contain names only for missing settings.
+A configured value does not prove that the upstream service accepts it.
+Reconnect clients that cache tools after a change.
 
 ### Sync flags
 
@@ -226,7 +264,10 @@ OPNSENSE_SSH_HOST=10.0.0.1
 |------|----------|
 | (none) | write JSON + register with gateway |
 | `--dry-run` | write JSON, skip gateway registration |
-| `--print` | write JSON, print it, exit |
+| `--print` | write and print the inventory with environment references intact |
+| `--reconcile` | apply the declared configuration and refresh profile views |
+| `--disable NAME` | deactivate an existing gateway without deleting its registration |
+| `--enable NAME` | activate a configured gateway or register it if absent |
 
 ## Files
 
@@ -236,7 +277,9 @@ OPNSENSE_SSH_HOST=10.0.0.1
 | `~/.config/contextforge/plugins.yaml` | nix (xdg.configFile) | plugin definitions (caching layers) |
 | `~/.config/contextforge/mcp-servers.toml` | nix (xdg.configFile) | server definitions |
 | `~/.config/contextforge/mcp-servers.json` | contextforge-mcp-sync | resolved server inventory |
-| `~/.config/contextforge/mcpgw-bridge.env` | user (manual) | secrets for bridged servers |
+| `~/.config/contextforge/mcpgw-bridge.env` | user | shared settings for bridge processes |
+| `~/.config/contextforge/servers/<name>.env` | user | private server settings, mode `0600` |
+| `~/.local/share/contextforge/mcp-catalog.json` | sync | missing settings for servers awaiting registration |
 | `~/.local/share/contextforge/gateway.db` | gateway process | sqlite database |
 | `~/.local/share/contextforge/gateway-token` | setup service | management JWT used by setup and sync |
 | `~/.local/share/contextforge/profiles/<profile>.json` | sync | virtual server ID and scoped client token, mode `0600` |
@@ -286,7 +329,9 @@ Waits for the gateway health endpoint (60s timeout), creates a virtual server if
 | `mcpgw-diag` | inspect package versions, `_meta` limits, privacy flags, health, bridges, and recent errors |
 | `mcpgw-status` | check gateway health and print connection info |
 | `mcpgw-setup` | manual repair — re-creates virtual server and acquires token |
-| `mcpgw-bridges` | check bridge health (reads toml, curls each bridge port) |
+| `mcpgw-bridges` | check bridge health and missing settings |
+| `mcpgw-disable NAME` | manually deactivate a gateway |
+| `mcpgw-enable NAME` | enable a configured gateway |
 | `mcpgw-wrapper` | stdio MCP bridge for AI clients (not called directly) |
 | `contextforge-mcp-sync` | sync MCP servers from toml and register with gateway |
 
@@ -472,8 +517,9 @@ Check that the gateway service is running and that nothing else is bound to port
 **Bridge not reachable / sync shows "bridge not reachable"**
 Check bridge supervisor logs (`~/Library/Logs/contextforge-bridge.log`). Run `mcpgw-bridges` to see per-bridge status. Common causes: missing `mcpgw-bridge.env`, missing env vars, stale process on the bridge port.
 
-**Sync skips a server with "missing env vars"**
-The server's header values reference environment variables that aren't set. Export the required variables before running `contextforge-mcp-sync`.
+**Sync reports missing settings**
+Check the variable names in the sync output. Use the [server settings](#server-settings)
+file for private values, then run `contextforge-mcp-sync --reconcile`.
 
 **Sync fails with "gateway not healthy"**
 The gateway must be running before sync can register servers. Check `mcpgw-status`.

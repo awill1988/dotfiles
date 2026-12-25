@@ -8,7 +8,7 @@ export NPM_CONFIG_CACHE="@CACHE_DIR@/npm"
 export UV_CACHE_DIR="@CACHE_DIR@/uv"
 mkdir -p "$NPM_CONFIG_CACHE" "$UV_CACHE_DIR"
 
-# source secrets for bridge children (slack tokens, opnsense keys, etc.)
+# Source shared settings. Per-server settings are read by the selected child.
 env_file="@CONFIG_DIR@/mcpgw-bridge.env"
 if [[ -f "$env_file" ]]; then
   set -a
@@ -95,7 +95,15 @@ fi
 config_file="@CONFIG_DIR@/mcp-servers.toml"
 
 # extract bridge configs: "name command arg1 arg2 ... |port|key1=val1 key2=val2"
-readarray -t bridges < <(python3 "@PARSE_TOML_PY@" "$config_file" "@PROFILES_JSON@")
+bridge_inventory() {
+  python3 "@PARSE_TOML_PY@" "$config_file" "@PROFILES_JSON@" "$@"
+}
+inventory="$(bridge_inventory)"
+if [[ -n "$inventory" ]]; then
+  readarray -t bridges <<< "$inventory"
+else
+  bridges=()
+fi
 
 if [[ ${#bridges[@]} -eq 0 ]]; then
   echo "bridge supervisor: no stdio bridges configured, idling"
@@ -103,7 +111,6 @@ if [[ ${#bridges[@]} -eq 0 ]]; then
 fi
 
 declare -A pids
-declare -A bridge_names
 declare -A bridge_cmds
 declare -A bridge_ports
 declare -A bridge_envs
@@ -157,7 +164,7 @@ start_bridge() {
   local stale_pids
   stale_pids="$(lsof -ti :"$port" 2>/dev/null || true)"
   if [[ -n "$stale_pids" ]]; then
-    echo "bridge supervisor: killing stale process(es) on port $port (pids: $(echo $stale_pids | tr '\n' ' '))"
+    echo "bridge supervisor: killing stale process(es) on port $port (pids: $(echo "$stale_pids" | tr '\n' ' '))"
     echo "$stale_pids" | xargs kill 2>/dev/null || true
     sleep 1
     # force-kill survivors
@@ -178,7 +185,8 @@ start_bridge() {
   if [[ -n "$env_vars" ]]; then
     bridge_cmd="env $env_vars $bridge_cmd"
   fi
-  eval "$bridge_cmd" &
+  # Track the actual translator so a credential change can retire it cleanly.
+  eval "exec $bridge_cmd" &
   pids[$name]=$!
   last_start[$name]="$(date +%s)"
   last_liveness[$name]="$(date +%s)"
@@ -218,10 +226,47 @@ check_ready() {
   return 1
 }
 
+declare -A revisions
+initial_revisions="$(bridge_inventory revisions)"
+while read -r name revision; do
+  [[ -n "$name" ]] || continue
+  revisions[$name]="$revision"
+done <<< "$initial_revisions"
+
+refresh_settings() {
+  local name revision previous pid
+  while read -r name revision; do
+    [[ -n "$name" ]] || continue
+    previous="${revisions[$name]:-}"
+    [[ "$revision" != "$previous" ]] || continue
+    if [[ -n "${pids[$name]:-}" ]]; then
+      pid="${pids[$name]}"
+      kill "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+      kill -9 "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      unset 'pids[$name]'
+    fi
+    revisions[$name]="$revision"
+    if [[ "$revision" == "missing" ]]; then
+      echo "bridge supervisor: $name inactive (missing configuration)"
+      continue
+    fi
+    echo "bridge supervisor: $name configuration changed"
+    stopped[$name]=0
+    fail_counts[$name]=0
+    liveness_fails[$name]=0
+    backoff_secs[$name]=$initial_backoff
+    start_bridge "$name" "${bridge_cmds[$name]}" "${bridge_ports[$name]}" "${bridge_envs[$name]}" "${bridge_native[$name]}"
+  done < <(bridge_inventory revisions)
+}
+
 # parse and start all bridges (env_vars is last so bash whitespace IFS never shifts columns when empty)
 for entry in "${bridges[@]}"; do
   IFS=$'\t' read -r name port native cmd env_vars <<< "$entry"
-  bridge_names[$name]="$name"
   bridge_cmds[$name]="$cmd"
   bridge_ports[$name]="$port"
   bridge_envs[$name]="$env_vars"
@@ -230,19 +275,23 @@ for entry in "${bridges[@]}"; do
   backoff_secs[$name]=$initial_backoff
   stopped[$name]=0
   stopped_at[$name]=0
+  if [[ "${revisions[$name]:-}" == "missing" ]]; then
+    echo "bridge supervisor: $name inactive (missing configuration)"
+    continue
+  fi
   start_bridge "$name" "$cmd" "$port" "$env_vars" "${bridge_native[$name]}"
 done
 
 # initial readiness checks (non-blocking — don't hold up the monitor loop)
 for name in "${!pids[@]}"; do
   port="${bridge_ports[$name]}"
-  if check_ready "$name" "$port"; then
-    echo "bridge supervisor: $name ready on port $port"
-    fail_counts[$name]=0
-    backoff_secs[$name]=$initial_backoff
-  else
-    echo "bridge supervisor: $name not ready after ${readiness_timeout}s (may still be starting)"
-  fi
+  (
+    if check_ready "$name" "$port"; then
+      echo "bridge supervisor: $name ready on port $port"
+    else
+      echo "bridge supervisor: $name not ready after ${readiness_timeout}s (may still be starting)"
+    fi
+  ) &
 done
 
 echo "bridge supervisor: monitoring ${#pids[@]} bridge(s)"
@@ -250,6 +299,9 @@ echo "bridge supervisor: monitoring ${#pids[@]} bridge(s)"
 # monitor loop — check children, restart dead/hung ones
 while true; do
   sleep 5
+  if [[ -n "$initial_revisions" ]]; then
+    refresh_settings
+  fi
   for name in "${!pids[@]}"; do
     # retry stopped bridges after cooldown period
     if (( ${stopped[$name]} )); then
