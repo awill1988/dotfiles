@@ -244,26 +244,43 @@ UID and GID 470, a restricted privileged Softnet binary and a fixed
 worker command. Only the hybrid operator can invoke that command locally
 without a password as `_macci`. Keep personal credentials on the controller.
 
-Follow the [pinned worker guide](https://github.com/awill1988/mac-ci/blob/743689c6579f8d9eeaf2eda2a3ae13f38e825777/README.md)
+Follow the [pinned worker guide](https://github.com/awill1988/gh-runner-local/blob/0d0a00fc7537279196056132568b33234bab2c1f/README.md)
 for image requirements and SSH restrictions. From a trusted organization
-checkout, run `mac-ci setup hybrid`, then `mac-ci smoke savior` and
-`mac-ci doctor`. On the second Mac run `mac-ci setup worker` and pin
-its SSH host key. On the controller run `mac-ci enroll ALIAS` and repeat
+checkout, run `gh-runner-local setup hybrid`, then
+`gh-runner-local smoke savior` and `gh-runner-local doctor`. On the second Mac
+run `gh-runner-local setup worker` and pin its SSH host key. On the controller,
+run `gh-runner-local enroll ALIAS` and repeat
 the smoke test. Confirm one job only after reviewing its revision.
 
 To sandbox the controller daemon in Docker while reusing the host `_macci`
 `Tart` (`Virtualization.framework` + `Softnet`) worker without installing QEMU
-on the Mac host, run `docker compose up -d --build` from the `mac-ci`
-checkout (`compose.yaml` + `compose.override.yaml`). Populate `.secrets/`
-with `github_token`, `control_token`, a dedicated `worker_ssh_key` restricted
-in `_macci`'s `authorized_keys` to `restrict,command="/run/current-system/sw/bin/mac-ci-worker"`,
+on the Mac host, run `docker compose up -d --build` from the `gh-runner-local`
+checkout (`compose.yaml` + `compose.override.yaml`). Set
+`GH_RUNNER_LOCAL_SECRETS_DIR` to an external private directory containing
+`github_token`, `control_token`, a dedicated `worker_ssh_key` restricted
+in `_macci`'s `authorized_keys` to `restrict,command="/run/current-system/sw/bin/gh-runner-local-worker"`,
 and pinned `worker_known_hosts`. Query and approve delayed jobs over the
-loopback-only control API (`127.0.0.1:9470`) with `mac-ci health`,
-`mac-ci offers`, `mac-ci approve OFFER_ID --sha SHA`, or optionally run
-`mac-ci notify-bridge` on the Mac host for native approval dialogs. For
-isolated `ubuntu-24.04-arm` QEMU guests or hermetic chaos verification, layer
-`compose.qemu.yaml` or `compose.harness.yaml`.
+loopback-only control API (`127.0.0.1:9470`) with `gh-runner-local health`,
+`gh-runner-local offers`, `gh-runner-local approve OFFER_ID --sha SHA`, or
+optionally run `gh-runner-local notify-bridge` on the Mac host for native approval dialogs. For
+isolated Ubuntu ARM64 or x64 QEMU guests, layer `compose.qemu.yaml`.
+For synthetic guest verification, layer `compose.harness.yaml` and optionally
+`compose.harness-x64.yaml`. Production image verification is a separate gate.
 
-To roll back, drain active jobs with `mac-ci uninstall`, remove the worker
+Before activating the renamed module, drain active jobs, stop the old controller,
+and run `gh-runner-local migrate` as the owner of each state root. Migrate the
+system worker root `/private/var/db/mac-ci` separately to
+`/private/var/db/gh-runner-local`; its nested worker state migrates with it.
+The `_macci` UID/GID remains `470`. Migration preserves identity and history,
+pauses enrollment, expires approvals, and requires fresh image qualification
+and smoke results. Keep the pre-migration backup and the previous Darwin
+generation for rollback. Do not run both versions concurrently.
+
+The pinned runner revision is on its integration branch pending production
+guest verification. Build the Darwin configurations for review; activation
+remains gated on that verification. The controller prefers native capacity and
+allows QEMU emulation for Ubuntu x64; each job still requires explicit approval.
+
+To roll back, drain active jobs with `gh-runner-local uninstall`, remove the worker
 key, disable the managed helper as described in the guide and revert the
 Darwin generation. The controller preserves evidence and guest templates.
