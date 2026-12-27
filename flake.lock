@@ -156,6 +156,28 @@
         "type": "indirect"
       }
     },
+    "gh-runner-local": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798413943,
+        "narHash": "sha256-igIu2L04a1Gqw0OFw+uw74mcZ+1+RhNe7M9TFPRDJD8=",
+        "ref": "agent-loop/gh-runner-local",
+        "rev": "0d0a00fc7537279196056132568b33234bab2c1f",
+        "revCount": 4,
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/gh-runner-local.git"
+      },
+      "original": {
+        "ref": "agent-loop/gh-runner-local",
+        "rev": "0d0a00fc7537279196056132568b33234bab2c1f",
+        "type": "git",
+        "url": "ssh://git@github.com/awill1988/gh-runner-local.git"
+      }
+    },
     "hold-up": {
       "flake": false,
       "locked": {
@@ -215,28 +237,6 @@
         "owner": "hraban",
         "repo": "mac-app-util",
         "type": "github"
-      }
-    },
-    "mac-ci": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs-unstable"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798169731,
-        "narHash": "sha256-MdvQPUQNVb6b10fyRKEXtok63iRrPSyI+33jWPYt1aI=",
-        "ref": "main",
-        "rev": "743689c6579f8d9eeaf2eda2a3ae13f38e825777",
-        "revCount": 3,
-        "type": "git",
-        "url": "ssh://git@github.com/awill1988/mac-ci.git"
-      },
-      "original": {
-        "ref": "main",
-        "rev": "743689c6579f8d9eeaf2eda2a3ae13f38e825777",
-        "type": "git",
-        "url": "ssh://git@github.com/awill1988/mac-ci.git"
       }
     },
     "nixpkgs": {
@@ -437,10 +437,10 @@
         "darwin": "darwin",
         "demo": "demo",
         "flake-utils": "flake-utils",
+        "gh-runner-local": "gh-runner-local",
         "hold-up": "hold-up",
         "home-manager": "home-manager",
         "mac-app-util": "mac-app-util",
-        "mac-ci": "mac-ci",
         "nixpkgs": "nixpkgs_5",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "peer-sync": "peer-sync",

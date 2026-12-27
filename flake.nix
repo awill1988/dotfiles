@@ -27,8 +27,8 @@
       flake = false;
     };
 
-    mac-ci = {
-      url = "git+ssh://git@github.com/awill1988/mac-ci.git?ref=main&rev=743689c6579f8d9eeaf2eda2a3ae13f38e825777";
+    gh-runner-local = {
+      url = "git+ssh://git@github.com/awill1988/gh-runner-local.git?ref=agent-loop/gh-runner-local&rev=0d0a00fc7537279196056132568b33234bab2c1f";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
     whip-it = {
@@ -237,10 +237,10 @@
         mac-runner = darwinSystem {
           system = "aarch64-darwin";
           modules = [
-            inputs.mac-ci.darwinModules.default
+            inputs.gh-runner-local.darwinModules.default
             {
               system.stateVersion = 5;
-              programs.mac-ci.role = "worker";
+              programs.gh-runner-local.role = "worker";
             }
           ];
         };
@@ -248,10 +248,10 @@
         macbook-personal = darwinSystem {
           system = "aarch64-darwin";
           modules = nixDarwinCommonModules ++ [
-            inputs.mac-ci.darwinModules.default
+            inputs.gh-runner-local.darwinModules.default
             ./system/darwin/host-mac.nix
             {
-              programs.mac-ci = {
+              programs.gh-runner-local = {
                 role = "hybrid";
                 operator = primaryUserInfo.hosts.macbook-personal.username;
               };
