@@ -143,6 +143,15 @@ let
         default = null;
         description = "Path to AWS config file (sets AWS_CONFIG_FILE when this profile is active)";
       };
+      configSource = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          Private file outside this repository that configFile links to. Keeps
+          organizational account details out of the published configuration
+          while Home Manager still owns the link at configFile.
+        '';
+      };
     };
 
     drive = {

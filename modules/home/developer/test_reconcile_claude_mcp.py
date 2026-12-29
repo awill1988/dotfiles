@@ -10,7 +10,7 @@ spec.loader.exec_module(module)
 
 
 class ReconcileMcpTest(unittest.TestCase):
-    def test_work_migration_preserves_state_and_backup_on_repeated_activation(self):
+    def test_work_registrations_match_declared_set_and_preserve_state(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".claude.json"
             original = {"oauthAccount": {"accountUuid": "fixture"}, "projects": {"/work": {}},
@@ -23,7 +23,7 @@ class ReconcileMcpTest(unittest.TestCase):
             module.reconcile(path, desired, "work")
             self.assertEqual(path.read_bytes(), first)
             result = json.loads(first)
-            self.assertEqual(set(result["mcpServers"]), {"contextforge", "local"})
+            self.assertEqual(set(result["mcpServers"]), {"contextforge"})
             self.assertEqual(result["oauthAccount"], original["oauthAccount"])
             self.assertEqual(result["projects"], original["projects"])
             backup = path.with_name(".claude.json.pre-contextforge")

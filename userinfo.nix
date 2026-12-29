@@ -98,6 +98,8 @@ in
         profile = "arro-staging";
         region = "us-west-2";
         configFile = "~/projects/arro/.aws/config";
+        # Organizational account ids stay out of this public repository.
+        configSource = "~/.config/arro/aws/config";
       };
       agents.code = "claude-secondary";
       agents.codex.enable = false;
@@ -105,6 +107,10 @@ in
       agents.claude = {
         configDir = "~/.config/claude-secondary";
         enableOrganizationalMcp = true;
+        # The work host does not inherit the baseline, so restate the gateway.
+        mcpServers.contextforge = {
+          command = "mcpgw-wrapper";
+        };
         excludeMcpServers = [ "blender" ];
       };
       agents.opencode = {

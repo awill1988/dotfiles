@@ -126,6 +126,29 @@ only managed names. Extra local variables stay in routed child commands.
 `profile command args...` runs a command with the directory's environment.
 The existing `profile-router` command and its options remain available.
 
+### Machine-local git settings
+
+Each profile's generated `~/.config/profiles/<id>/git/config` ends with an
+include of `~/.config/profiles/<id>/git/local`. Git skips it when the file is
+absent, and activation never writes it. Use it for keys this public repository
+does not carry, such as the work signing key; the `pre-push` hook rejects
+unsigned commits, so a profile without `identity.signingKey` needs one here:
+
+```ini
+[user]
+  signingKey = "/Users/<user>/.ssh/<key>.pub"
+[commit]
+  gpgSign = true
+[gpg]
+  format = "ssh"
+[gpg "ssh"]
+  allowedSignersFile = "/Users/<user>/.config/profiles/<id>/git/allowed_signers"
+```
+
+`allowed_signers` holds `<email> <key type> <public key>` for the same key, so
+`git log --format=%G?` reports `G` and the hook accepts the push. Use absolute
+paths: git does not expand `~` in `user.signingKey`.
+
 ## Save a work Mac checkpoint
 
 Before updating an existing standalone Home Manager installation, keep a

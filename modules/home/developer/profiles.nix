@@ -33,6 +33,7 @@ let
       region = null;
       roleArn = null;
       configFile = null;
+      configSource = null;
     };
     drive = {
       account = null;
@@ -182,6 +183,7 @@ let
         region = pickNonNull (lAws.region or null) (rAws.region or null);
         roleArn = pickNonNull (lAws.roleArn or null) (rAws.roleArn or null);
         configFile = pickNonNull (lAws.configFile or null) (rAws.configFile or null);
+        configSource = pickNonNull (lAws.configSource or null) (rAws.configSource or null);
       };
       drive = {
         account = pickNonNull (lDrive.account or null) (rDrive.account or null);
@@ -1334,7 +1336,7 @@ let
         install -m 600 "${./../agents/core/codex/config.toml}" "$codex_dest_dir/config.toml"
 
         ${configureClaude p}
-        ${optionalString (p.name == primaryProfile.name) ''
+        ${optionalString (p.name == primaryProfile.name && p.agents.claude.configDir == null) ''
           for base_claude_dir in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}/.claude"; do
             mkdir -p "$base_claude_dir"
             ${pkgs.python3}/bin/python3 "${reconcileClaudeSettingsPy}" \
@@ -1399,7 +1401,7 @@ let
           install -m 600 "${mkCodexRules p}" "${config.xdg.configHome}/codex/rules/default.rules"
         ''}
 
-        ${optionalString (p.name == primaryProfile.name) ''
+        ${optionalString (p.name == primaryProfile.name && p.agents.claude.configDir == null) ''
           for primary_claude_base in "${config.xdg.configHome}/claude" "${config.home.homeDirectory}"; do
             mkdir -p "$primary_claude_base"
             ${pkgs.python3}/bin/python3 ${./reconcile-claude-mcp.py} \
@@ -1423,19 +1425,41 @@ let
             program = "git-ssh-sign"
             allowedSignersFile = "${config.xdg.configHome}/git/allowed_signers"
         ''}
+        # Machine-local settings, such as a signing key supplied outside this
+        # repository. Git skips the include when the file is absent.
+        [include]
+          path = "$profile_dir/git/local"
         EOF
       '') resolvedProfiles}
     '';
 
   };
 
+  awsLinkedProfiles = filter (p: p.aws.configSource != null) resolvedProfiles;
+
   commonInstallation = {
-    assertions = concatMap (
-      p:
-      mapAttrsToList (
-        serverName: server: validateClaudeMcpServer p.name serverName server
-      ) p.agents.claude.mcpServers
-    ) resolvedProfiles;
+    assertions =
+      concatMap (
+        p:
+        mapAttrsToList (
+          serverName: server: validateClaudeMcpServer p.name serverName server
+        ) p.agents.claude.mcpServers
+      ) resolvedProfiles
+      ++ map (p: {
+        assertion = p.aws.configFile != null && hasPrefix "~/" p.aws.configFile;
+        message = "developer.profiles.${p.name}.aws.configSource requires aws.configFile under ~/.";
+      }) awsLinkedProfiles;
+
+    # The link is managed; its target stays private and outside the store.
+    home.file = listToAttrs (
+      map (
+        p:
+        nameValuePair (removePrefix "~/" p.aws.configFile) {
+          source = config.lib.file.mkOutOfStoreSymlink (expandHome p.aws.configSource);
+          force = true;
+        }
+      ) awsLinkedProfiles
+    );
 
     developer.profileRouter = profile-router;
     developer.resolvedBaseline = resolvedBaseline;

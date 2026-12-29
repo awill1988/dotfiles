@@ -1,4 +1,9 @@
-"""Remove retired work registrations while preserving mutable Claude state."""
+"""Apply Nix-declared Claude MCP registrations while preserving mutable state.
+
+The work profile's registrations are exactly the declared set: anything added
+locally is removed on activation. Other profiles keep local registrations and
+only gain or override the declared ones.
+"""
 
 import json
 import os
@@ -29,7 +34,7 @@ def reconcile(destination, desired, profile):
             else:
                 with os.fdopen(fd, "w") as stream:
                     json.dump(current, stream, indent=2)
-        servers = {name: server for name, server in servers.items() if name not in RETIRED_WORK_SERVERS}
+        servers = {}
     servers.update(desired["mcpServers"])
     current.update({key: value for key, value in desired.items() if key != "mcpServers"})
     current["mcpServers"] = {

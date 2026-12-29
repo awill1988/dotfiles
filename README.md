@@ -20,7 +20,9 @@ files over from another machine.
 Apple silicon; work profile only. Applies system settings and apps.
 
 1. Set `hosts.macbook-work.username` and `homeDirectory` in [`userinfo.nix`](userinfo.nix#L54).
-   Check your work identity and paths; supply work credentials and signing key separately.
+   Check your work identity and paths; supply work credentials separately. Put the
+   signing key in `~/.config/profiles/work/git/local`, which the generated profile
+   git config includes (see [Machine-local git settings](docs/profiles.md#machine-local-git-settings)).
 2. Build:
 
    ```sh

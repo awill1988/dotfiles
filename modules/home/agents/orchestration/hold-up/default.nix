@@ -73,6 +73,9 @@ let
   expand_home = path: if lib.hasPrefix "~/" path then home_dir + lib.removePrefix "~" path else path;
   profiles = lib.attrValues (config.developer.resolvedProfiles or { });
   primary = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
+  # The unprofiled Claude directories exist only as a fallback for a primary
+  # profile without its own configDir; otherwise they are left absent.
+  uses_base_claude_dirs = primary == null || primary.agents.claude.configDir == null;
   eligible =
     client: profile:
     config.programs.${client}.enable && (profile == null || profile.agents.${client}.enable);
@@ -150,9 +153,11 @@ let
   ) profiles;
   targets = lib.unique (
     profile_targets
-    ++ [
+    ++ lib.optionals uses_base_claude_dirs [
       (target "claude" primary "${home_dir}/.claude")
       (target "claude" primary "${config.xdg.configHome}/claude")
+    ]
+    ++ [
       (target "codex" primary "${config.xdg.configHome}/codex")
     ]
   );
@@ -221,6 +226,8 @@ in
     (lib.mkIf cfg.enable {
       home.packages = [ package ] ++ lib.optional (evaluator != null) evaluator;
       xdg.configFile."hold-up/status_feeds.json".source = feeds;
+    })
+    (lib.mkIf (cfg.enable && uses_base_claude_dirs) {
       home.file.".claude/hooks/status_feeds.json" = {
         source = feeds;
         force = true;

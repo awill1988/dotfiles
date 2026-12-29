@@ -8,6 +8,10 @@
 }:
 let
   cfg = config.programs.agent-skills;
+  primary = config.developer.resolvedProfiles.${config.developer.defaultProfile} or null;
+  # The unprofiled Claude directories exist only as a fallback for a primary
+  # profile without its own configDir; otherwise they are left absent.
+  uses_base_claude_dirs = primary == null || primary.agents.claude.configDir == null;
 in
 {
   options.programs.agent-skills = {
@@ -97,8 +101,10 @@ in
       # Materialize staged skills across all active agent configuration paths
       TARGET_AGENT_DIRS=(
         "${config.home.homeDirectory}/.codex/skills"
-        "${config.xdg.configHome}/claude/skills"
-        "${config.home.homeDirectory}/.claude/skills"
+        ${lib.optionalString uses_base_claude_dirs ''
+          "${config.xdg.configHome}/claude/skills"
+          "${config.home.homeDirectory}/.claude/skills"
+        ''}
         "${config.xdg.configHome}/claude-secondary/skills"
         "${config.xdg.configHome}/claude-secondary/.claude/skills"
         "${config.home.homeDirectory}/.gemini/skills"
