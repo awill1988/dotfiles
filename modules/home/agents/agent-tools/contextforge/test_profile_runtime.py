@@ -203,5 +203,63 @@ class ProfileRuntimeTest(unittest.TestCase):
                         gateway.wait()
 
 
+class RegistrationFailureTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+
+    def test_registration_failure_names_the_bridge_cause(self):
+        from gateway_sync import registration_failure
+
+        class Reply:
+            def __init__(self, text):
+                self.text = text
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return self.text.encode()
+
+        fault = {"jsonrpc": "2.0", "id": 1,
+                 "error": {"code": 0, "message": "headers helper failed;\n authenticate with ava-mcp"}}
+        healthy = {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}}
+        bridged = {"name": "sample", "bridge_url": "http://127.0.0.1:4464/mcp"}
+
+        def rejected():
+            return HTTPError("http://localhost:4444/v1/gateways", 502, "bad gateway", {}, None)
+
+        def answering(text):
+            return lambda request, timeout: Reply(text)
+
+        def refusing(request, timeout):
+            raise URLError(ConnectionRefusedError())
+
+        def failing(request, timeout):
+            raise HTTPError(request.full_url, 500, "internal server error", {}, None)
+
+        def unreachable(request, timeout):
+            self.fail("a server without a bridge must not be probed")
+
+        cases = [
+            (bridged, answering(json.dumps(fault)), "http 502; headers helper failed; authenticate with ava-mcp"),
+            (bridged, answering("event: message\ndata: " + json.dumps(fault) + "\n\n"),
+             "http 502; headers helper failed; authenticate with ava-mcp"),
+            (bridged, answering(json.dumps(healthy)), "http 502"),
+            (bridged, refusing, "http 502; bridge not listening"),
+            (bridged, failing, "http 502; bridge answered http 500; see the bridge log"),
+            ({"name": "remote", "bridge_url": None}, unreachable, "http 502"),
+        ]
+        for server, open_url, expected in cases:
+            with self.subTest(expected=expected):
+                error = rejected()
+                self.addCleanup(error.close)
+                self.assertEqual(registration_failure(error, server, open_url), expected)
+        self.assertEqual(registration_failure(TimeoutError(), {"name": "remote"}, unreachable), "TimeoutError")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,11 @@ from server_env import resolve
 
 
 MISSING = "missing-config"
+BRIDGE_PROBE = {
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+               "clientInfo": {"name": "contextforge-sync", "version": "0"}},
+}
 list_resources = runpy.run_path(str(Path(__file__).with_name("list-resources.py")))["list_resources"]
 
 
@@ -123,6 +128,38 @@ def adjust(request, server, gateway, settings, operation):
     return "active" if gateway.get("reachable", True) else "offline"
 
 
+def bridge_fault(url, open_url=urlopen):
+    """Return why a local bridge cannot serve MCP, or "" when it answers.
+
+    The gateway reports every unreachable bridge as http 502; the bridge's own
+    reply names the cause, such as an expired upstream sign-in.
+    """
+    probe = Request(url, data=json.dumps(BRIDGE_PROBE).encode(), method="POST",
+                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    try:
+        with open_url(probe, timeout=10) as response:
+            text = response.read().decode(errors="replace")
+    except HTTPError as exc:
+        return f"bridge answered http {exc.code}; see the bridge log"
+    except TimeoutError:
+        return "bridge timed out"
+    except (URLError, OSError):
+        return "bridge not listening"
+    # Streamable HTTP bridges answer either plain JSON or one SSE data line.
+    payload = next((line[5:] for line in text.splitlines() if line.startswith("data:")), text)
+    try:
+        message = json.loads(payload).get("error", {}).get("message", "")
+    except (ValueError, AttributeError):
+        return ""
+    return " ".join(str(message).split())[:200]
+
+
+def registration_failure(exc, server, open_url=urlopen):
+    detail = f"http {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+    fault = bridge_fault(server["bridge_url"], open_url) if server.get("bridge_url") else ""
+    return f"{detail}; {fault}" if fault else detail
+
+
 def catalog_entry(server):
     missing = missing_keys(server)
     return {
@@ -181,8 +218,7 @@ def sync(base_url, data_dir, config_path, inventory, profiles, operation, target
             if result == "active" and not counts[gateway["id"]] and server["bridge_url"]:
                 request("POST", f"/v1/gateways/{gateway['id']}/tools/refresh", {})
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError) as exc:
-            detail = f"http {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
-            print(f"  {name}: registration unavailable ({detail})", file=sys.stderr)
+            print(f"  {name}: registration unavailable ({registration_failure(exc, server)})", file=sys.stderr)
             if (gateway and missing_keys(server)) or target:
                 errors.append(f"{name}: failed to apply state")
 
