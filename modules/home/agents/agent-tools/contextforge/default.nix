@@ -624,9 +624,13 @@ in
         description = "Upstream MCP connect mode (MCP_CLIENT_CONNECT_MODE).";
       };
 
+      # Upstream connections negotiate handshake-era versions (client_connect_mode),
+      # and the gateway forwards a caller's `io.modelcontextprotocol/protocolVersion`
+      # request metadata unchanged. Accepting 2026-07-28 inbound therefore sends
+      # upstream servers a version that contradicts their negotiated header.
       inbound_protocol_mode = lib.mkOption {
         type = protocol_mode_type;
-        default = "auto";
+        default = "legacy";
         description = "Inbound MCP protocol mode (MCP_INBOUND_PROTOCOL_MODE).";
       };
     };

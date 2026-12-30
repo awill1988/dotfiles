@@ -163,6 +163,10 @@ class GatewayHelpersTest(unittest.TestCase):
         self.assertEqual(env_map["CPEX_CONTROL_TELEMETRY_DB_ENABLED"], "false")
         self.assertEqual(env_map["DO_NOT_TRACK"], "1")
         self.assertEqual(env_map["MCPGATEWAY_A2A_ENABLED"], "false")
+        # Caller protocol metadata reaches upstream servers unchanged, so the
+        # gateway must not accept a newer version than it negotiates upstream.
+        if env_map["MCP_CLIENT_CONNECT_MODE"] == "legacy":
+            self.assertEqual(env_map["MCP_INBOUND_PROTOCOL_MODE"], "legacy")
         if os.environ.get("CONTEXTFORGE_IS_DARWIN") == "1":
             self.assertEqual(env_map.get("PROMPT_RENDER_ALLOW_INPROCESS_DEV"), "true")
 
